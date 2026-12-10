@@ -8,7 +8,7 @@
 import { hashRandom } from './rng'
 import { type XY, dist, pointInPolygon, polygonArea, rect } from './geo'
 
-export type Dept = 'transport' | 'electrical' | 'water' | 'drainage' | 'environment'
+export type Dept = 'transport' | 'electrical' | 'water' | 'drainage' | 'environment' | 'waste' | 'buildings'
 export type DataMode = 'verified' | 'calculated' | 'simulated' | 'live' | 'unknown'
 export type LocationAccuracy = 'surveyed' | 'approximate' | 'schematic'
 
@@ -18,6 +18,8 @@ export const DEPT_LABEL: Record<Dept, string> = {
   water: 'Water supply',
   drainage: 'Drainage & flood',
   environment: 'Environment',
+  waste: 'Waste',
+  buildings: 'Buildings & facilities',
 }
 
 export interface Attr { label: string; value: number | string; unit?: string }
@@ -224,6 +226,35 @@ export const RAIN_GAUGES: { id: string; pos: XY }[] = [
   { id: 'RG-02', pos: [560, -940] },
 ]
 
+// ---------------- Waste ----------------
+export interface CollectionPoint { id: string; node: string; pos: XY; capacityT: number; rateFactor: number; label: string }
+const cpAt = (id: string, c: number, r: number, f: number, label: string): CollectionPoint => ({ id, node: nodeId(c, r), pos: [GRID_X[c] + 22, GRID_Y[r] - 22], capacityT: 1.1, rateFactor: f, label })
+export const COLLECTION_POINTS: CollectionPoint[] = [
+  cpAt('CP-01', 1, 5, 0.9, 'Residential block NW'),
+  cpAt('CP-02', 2, 4, 1.1, 'Mixed-use block'),
+  cpAt('CP-03', 4, 4, 1.0, 'Commercial strip'),
+  cpAt('CP-04', 5, 2, 0.8, 'Residential block E'),
+  cpAt('CP-05', 4, 1, 0.9, 'Residential block S'),
+  cpAt('CP-06', 2, 1, 1.0, 'Residential block SW'),
+  cpAt('CP-07', 1, 2, 0.85, 'Residential block W'),
+  cpAt('CP-08', 3, 3, 2.0, 'Central market'),
+]
+export const TRANSFER_STATION = { id: 'TS-01', node: nodeId(6, 1), pos: [GRID_X[6] + 40, GRID_Y[1] - 30] as XY }
+export const WASTE_VEHICLES = [
+  { id: 'WV-01', route: ['CP-01', 'CP-02', 'CP-08', 'CP-07', 'CP-06'], capacityT: 6 },
+  { id: 'WV-02', route: ['CP-03', 'CP-08', 'CP-04', 'CP-05'], capacityT: 6 },
+]
+
+// ---------------- Buildings & public facilities ----------------
+export interface FacilityDef { id: string; name: string; kind: string; pos: XY; floors: number; areaM2: number; tx: string; zone: string; peakKW: number; waterLs: number; backup: boolean; profile: 'hospital' | 'office' | 'school' | 'market' | 'terminal' }
+export const FACILITIES: FacilityDef[] = [
+  { id: 'BLD-HOSP', name: 'District hospital (sample)', kind: 'Hospital', pos: [-300, -200], floors: 4, areaM2: 9800, tx: 'TX-04', zone: 'WZ-B', peakKW: 210, waterLs: 3.2, backup: true, profile: 'hospital' },
+  { id: 'BLD-SCH', name: 'Primary school (sample)', kind: 'School', pos: [-930, -420], floors: 2, areaM2: 3600, tx: 'TX-06', zone: 'WZ-B', peakKW: 45, waterLs: 0.9, backup: false, profile: 'school' },
+  { id: 'BLD-MKT', name: 'Central market hall (sample)', kind: 'Market', pos: [130, 90], floors: 1, areaM2: 6400, tx: 'TX-05', zone: 'WZ-C', peakKW: 120, waterLs: 1.6, backup: false, profile: 'market' },
+  { id: 'BLD-GOV', name: 'Municipal office (sample)', kind: 'Government office', pos: [330, 720], floors: 6, areaM2: 8200, tx: 'TX-03', zone: 'WZ-C', peakKW: 160, waterLs: 1.1, backup: true, profile: 'office' },
+  { id: 'BLD-TERM', name: 'Bus terminal (sample)', kind: 'Transport terminal', pos: [1080, 220], floors: 1, areaM2: 5200, tx: 'TX-07', zone: 'WZ-C', peakKW: 70, waterLs: 0.8, backup: false, profile: 'terminal' },
+]
+
 function segMid(id: string): XY {
   const s = ROADS.find((r) => r.id === id)!
   return [(s.pts[0][0] + s.pts[1][0]) / 2 + 18, (s.pts[0][1] + s.pts[1][1]) / 2 + 18]
@@ -280,6 +311,23 @@ export const ASSETS: AssetDef[] = [
     id: e.id, name: `Environmental station ${e.id}`, type: 'Air quality & weather station', dept: 'environment', pos: e.pos,
     attrs: [A('Parameters', 'PM2.5, temperature, RH, noise, wind'), A('Nearest road', e.nearSeg)], related: [e.nearSeg],
     description: 'Simulated low-cost environmental station.',
+  })),
+  ...COLLECTION_POINTS.map<AssetDef>((c) => ({
+    id: c.id, name: `Collection point ${c.id}`, type: 'Waste collection point', dept: 'waste', pos: c.pos,
+    attrs: [A('Serves', c.label), A('Bin capacity (sample)', c.capacityT, 't'), A('Generation factor (assumed)', c.rateFactor)],
+    related: WASTE_VEHICLES.filter((v) => v.route.includes(c.id)).map((v) => v.id), description: 'Simulated communal bin; fill grows with a diurnal generation profile.',
+  })),
+  { id: TRANSFER_STATION.id, name: 'Transfer station TS-01', type: 'Waste transfer station', dept: 'waste', pos: TRANSFER_STATION.pos,
+    attrs: [A('Role', 'Depot and unloading')], related: WASTE_VEHICLES.map((v) => v.id), description: 'Sample transfer station and vehicle depot.' },
+  ...WASTE_VEHICLES.map<AssetDef>((v) => ({
+    id: v.id, name: `Collection vehicle ${v.id}`, type: 'Waste collection vehicle', dept: 'waste', pos: TRANSFER_STATION.pos,
+    attrs: [A('Payload (sample)', v.capacityT, 't'), A('Route', v.route.join(' → ')), A('Shift', '06:00–18:00')],
+    related: [...v.route, 'TS-01'], description: 'Simulated vehicle. Position comes from the model, not GPS tracking.',
+  })),
+  ...FACILITIES.map<AssetDef>((f) => ({
+    id: f.id, name: f.name, type: f.kind, dept: 'buildings', pos: f.pos,
+    attrs: [A('Floors (sample)', f.floors), A('Floor area (sample)', f.areaM2, 'm²'), A('Supplied by transformer', f.tx), A('Water service zone', f.zone), A('Backup generator', f.backup ? 'Yes (documented in sample)' : 'None recorded')],
+    related: [f.tx, f.zone], floodCell: floodCellAt(f.pos), description: 'Sample public facility. Occupancy and ownership are not inferred.',
   })),
 ]
 

@@ -48,6 +48,7 @@ const LAYER_GROUPS: Record<LayerId, string[]> = {
   vehicles: ['tw-vehicles'],
   assets: [],
   incidents: [],
+  waste: ['tw-waste-route'],
 }
 
 // dash animation frames (marching ants), see MapLibre "animate a line" pattern
@@ -60,6 +61,7 @@ export default function MapView() {
   const el = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MLMap | null>(null)
   const markers = useRef(new Map<string, HTMLDivElement>())
+  const movers = useRef(new Map<string, maplibregl.Marker>())
   const opsMarkers = useRef(new Map<string, maplibregl.Marker>())
   const layers = useSim((s) => s.layers)
   const selection = useSim((s) => s.selection)
@@ -98,6 +100,8 @@ export default function MapView() {
           lastT = now
           updateVehicles(viewWorld(), dt, st.running)
           if (st.layers.vehicles) (map!.getSource('vehicles') as GeoJSONSource)?.setData(G.vehiclesFC())
+          const vw = viewWorld()
+          for (const [id, mk] of movers.current) { const v = vw.waste.vehicles[id]; if (v) mk.setLngLat(toLngLat(v.pos)) }
           if (now - lastData > 250) { lastData = now; refresh(map!) }
           if (now - lastDash > 70 && st.running) {
             lastDash = now
@@ -112,7 +116,7 @@ export default function MapView() {
         raf = requestAnimationFrame(loop)
       })
     })
-    return () => { cancelled = true; cancelAnimationFrame(raf); unsubOps?.(); opsMarkers.current.clear(); map?.remove(); mapRef.current = null; ready.current = false; markers.current.clear() }
+    return () => { cancelled = true; cancelAnimationFrame(raf); unsubOps?.(); opsMarkers.current.clear(); map?.remove(); mapRef.current = null; ready.current = false; markers.current.clear(); movers.current.clear() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -139,6 +143,7 @@ export default function MapView() {
     map.addSource('water', { type: 'geojson', data: G.waterFC(w) })
     map.addSource('power', { type: 'geojson', data: G.powerFC(w) })
     map.addSource('routeNodes', { type: 'geojson', data: G.routeNodesFC(w) })
+    map.addSource('wasteRoutes', { type: 'geojson', data: G.wasteRoutesFC(w) })
     map.addSource('vehicles', { type: 'geojson', data: G.vehiclesFC() })
 
     map.addLayer({ id: 'tw-zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['case', ['==', ['get', 'low'], 1], 0.22, 0.06] } })
@@ -161,6 +166,7 @@ export default function MapView() {
     map.addLayer({ id: 'tw-water-bed', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': '#0c3a57', 'line-width': ['+', ['get', 'width'], 2] } })
     map.addLayer({ id: 'tw-water-flow', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'flowing'], 1], '#38bdf8', '#475569'], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
     map.addLayer({ id: 'tw-power', type: 'line', source: 'power', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'on'], 1], ['get', 'color'], '#64748b'], 'line-width': 1.6, 'line-dasharray': [6, 2] } })
+    map.addLayer({ id: 'tw-waste-route', type: 'line', source: 'wasteRoutes', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#a3e635', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [1, 1.5] } })
     map.addLayer({ id: 'tw-vehicles', type: 'circle', source: 'vehicles', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 1.6, 17, 4], 'circle-color': ['case', ['<', ['get', 'k'], 2], '#fde68a', '#e2e8f0'], 'circle-opacity': 0.95, 'circle-blur': 0.2 } })
 
     const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'tw-popup', offset: 10 })
@@ -199,8 +205,9 @@ export default function MapView() {
       const onSel = (e: Event) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: a.id }) }
       div.addEventListener('click', onSel)
       div.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') onSel(e) })
-      new maplibregl.Marker({ element: div }).setLngLat(toLngLat(a.pos)).addTo(map)
+      const mk = new maplibregl.Marker({ element: div }).setLngLat(toLngLat(a.pos)).addTo(map)
       markers.current.set(a.id, div)
+      if (a.id.startsWith('WV-')) { div.classList.add('mover'); movers.current.set(a.id, mk) }
     }
   }
 
@@ -246,15 +253,17 @@ export default function MapView() {
     set('power', G.powerFC(w))
     set('corridor', G.corridorFC(w))
     set('routeNodes', G.routeNodesFC(w))
+    set('wasteRoutes', G.wasteRoutesFC(w))
     const sev = new Map<string, number>()
     for (const al of activeAlerts(w)) sev.set(al.assetId, Math.max(sev.get(al.assetId) ?? -1, SEVERITY_ORDER.indexOf(al.severity)))
     for (const [id, m] of markers.current) {
       const s = sev.get(id) ?? -1
       m.classList.toggle('alarm', s >= 3)
       m.classList.toggle('warn', s === 2)
-      const off = (w.tx[id] && !w.tx[id].energized) || (id === 'PS-02' && !w.ps02.running) || (id === 'PS-01' && (w.ps01.status === 'fault' || w.ps01.status === 'no supply'))
+      const off = (w.facilities[id] && w.facilities[id].supply === 'none') || (w.tx[id] && !w.tx[id].energized) || (id === 'PS-02' && !w.ps02.running) || (id === 'PS-01' && (w.ps01.status === 'fault' || w.ps01.status === 'no supply'))
       m.classList.toggle('off', !!off)
       m.classList.toggle('stale', !!w.gauges[id]?.stale)
+      m.classList.toggle('warn', s === 2 || (!!w.waste.bins[id] && w.waste.bins[id].fill >= 90) || w.facilities[id]?.supply === 'backup')
     }
   }
 

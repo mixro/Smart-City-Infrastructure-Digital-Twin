@@ -82,3 +82,16 @@ export function routeNodesFC(w: World): FeatureCollection {
   const pt = (id: string, kind: string) => ({ type: 'Feature' as const, properties: { kind }, geometry: { type: 'Point' as const, coordinates: toLngLat(nodePos(id)) } })
   return { type: 'FeatureCollection', features: [...w.corridor.affectedNodes.map((n) => pt(n, 'affected')), pt(w.corridor.from, 'from'), pt(w.corridor.to, 'to')] }
 }
+
+/** Remaining planned path of each waste vehicle. */
+export function wasteRoutesFC(w: World): FeatureCollection {
+  const feats: FeatureCollection['features'] = []
+  for (const [id, v] of Object.entries(w.waste.vehicles)) {
+    if (!v.path.length) continue
+    const pts: XY[] = [v.pos]
+    let node = v.node
+    for (const sid of v.path) { const s = ROAD_BY_ID.get(sid)!; node = s.a === node ? s.b : s.a; pts.push(nodePos(node)) }
+    feats.push({ type: 'Feature', properties: { id }, geometry: line(pts) })
+  }
+  return { type: 'FeatureCollection', features: feats }
+}

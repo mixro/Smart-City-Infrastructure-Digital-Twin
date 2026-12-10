@@ -16,6 +16,8 @@ const NOTES: Record<Dept, string> = {
   drainage: 'Rational-method runoff per catchment, lagged channel routing, Manning-type depth relation. Overtopping fills flood cells. Illustrative only; not a flood forecast.',
   transport: 'Segment demand from diurnal profiles; speeds from the BPR function. Flooded segments lose capacity; displaced flow loads adjacent roads. Not a microsimulation.',
   environment: 'PM2.5 rises with nearby modelled traffic and falls with rain washout. Temperature and humidity follow diurnal curves and respond to rainfall.',
+  waste: 'Bins fill with a diurnal generation profile. Vehicles work a 06:00–18:00 shift, drive the road graph using current modelled travel times (so congestion, closures and flooding slow or divert them), collect for 4 minutes per stop and unload at TS-01. Positions are modelled, not GPS.',
+  buildings: 'Facility demand follows use-type profiles. Each facility depends on its transformer and water zone: if the transformer is out it runs on a documented backup generator or loses power; low zone pressure degrades water supply. Occupancy and ownership are not inferred.',
 }
 
 function charts(dept: Dept, h: History) {
@@ -37,6 +39,14 @@ function charts(dept: Dept, h: History) {
       { title: 'Counted flow', opt: tsOption(['TC-01', 'TC-02', 'TC-03', 'TC-04'].map((id, i) => ({ name: id, data: g(`${id}:flow`), color: ['#a78bfa', '#c4b5fd', '#818cf8', '#e879f9'][i] })), { unit: 'veh/h' }) },
       { title: 'Average speed', opt: tsOption(['TC-01', 'TC-02', 'TC-03'].map((id, i) => ({ name: id, data: g(`${id}:speed`), color: ['#a78bfa', '#c4b5fd', '#818cf8'][i] })), { unit: 'km/h', min: 0 }) },
     ]
+    case 'waste': return [
+      { title: 'Collection point fill', opt: tsOption(['CP-02', 'CP-04', 'CP-06', 'CP-08'].map((id, i) => ({ name: id, data: g(`${id}:fill`), color: ['#a3e635', '#84cc16', '#65a30d', '#facc15'][i] })), { unit: '%', markLine: 100, markLabel: 'overflow' }) },
+      { title: 'Vehicle load and route completion', opt: tsOption([{ name: 'WV-01 load', data: g('WV-01:load'), color: '#a3e635', step: true }, { name: 'WV-02 load', data: g('WV-02:load'), color: '#22d3ee', step: true }, { name: 'WV-01 route %', data: g('WV-01:completion'), color: '#64748b', yAxisIndex: 1, step: true }], { unit: 't', unit2: '%' }) },
+    ]
+    case 'buildings': return [
+      { title: 'Facility electrical demand', opt: tsOption(['BLD-HOSP', 'BLD-GOV', 'BLD-MKT', 'BLD-SCH', 'BLD-TERM'].map((id, i) => ({ name: id.replace('BLD-', ''), data: g(`${id}:kW`), color: ['#f472b6', '#c084fc', '#fb923c', '#facc15', '#38bdf8'][i] })), { unit: 'kW' }) },
+      { title: 'Facility water use', opt: tsOption(['BLD-HOSP', 'BLD-MKT', 'BLD-SCH'].map((id, i) => ({ name: id.replace('BLD-', ''), data: g(`${id}:water`), color: ['#f472b6', '#fb923c', '#facc15'][i] })), { unit: 'L/s' }) },
+    ]
     case 'environment': return [
       { title: 'PM2.5', opt: tsOption(['ENV-01', 'ENV-02', 'ENV-03'].map((id, i) => ({ name: id, data: g(`${id}:pm25`), color: ['#86efac', '#4ade80', '#bef264'][i] })), { unit: 'µg/m³', markLine: 35, markLabel: 'alert 35' }) },
       { title: 'Temperature and humidity', opt: tsOption([{ name: 'Temp ENV-02', data: g('ENV-02:temp'), color: '#fb923c' }, { name: 'RH ENV-02', data: g('ENV-02:rh'), color: '#38bdf8', yAxisIndex: 1 }], { unit: '°C', unit2: '%' }) },
@@ -46,6 +56,8 @@ function charts(dept: Dept, h: History) {
 
 function assetTone(w: World, id: string, sev: Map<string, number>): ['ok' | 'warn' | 'alarm' | 'off' | 'muted', string] {
   if (w.tx[id] && !w.tx[id].energized) return ['off', 'De-energized']
+  if (w.facilities[id]) { const f = w.facilities[id]; if (f.supply === 'none') return ['off', 'No power']; if (f.supply === 'backup') return ['warn', 'On backup'] }
+  if (w.waste.vehicles[id]) { const v = w.waste.vehicles[id]; return v.status === 'blocked' ? ['alarm', 'Blocked'] : v.status === 'idle' ? ['muted', 'Idle'] : ['ok', v.status] }
   if (id === 'PS-02' && !w.ps02.running) return ['off', w.ps02.status]
   if (id === 'PS-01' && !w.ps01.running) return [w.ps01.status === 'stopped' ? 'muted' : 'off', w.ps01.status]
   if (w.gauges[id]?.stale) return ['warn', 'Stale']
@@ -61,7 +73,7 @@ export default function DeptPage({ dept }: { dept: Dept }) {
   const tick = useSim((s) => s.tick)
   const select = useSim((s) => s.select)
   // refresh charts at ~1 Hz
-  const chartList = useMemo(() => charts(dept, history), [dept, history, Math.floor(tick / 5)])
+  const chartList = useMemo(() => charts(dept, history) ?? [], [dept, history, Math.floor(tick / 5)])
   const sev = new Map<string, number>()
   for (const a of activeAlerts(w)) sev.set(a.assetId, Math.max(sev.get(a.assetId) ?? -1, SEVERITY_ORDER.indexOf(a.severity)))
   const assets = ASSETS.filter((a) => a.dept === dept)

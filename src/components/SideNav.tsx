@@ -1,4 +1,4 @@
-import { LayoutDashboard, Zap, Droplets, Waves, Car, Leaf, FlaskConical, BellRing, Database, ClipboardList, FileText } from 'lucide-react'
+import { LayoutDashboard, Zap, Droplets, Waves, Car, Leaf, FlaskConical, BellRing, Database, ClipboardList, FileText, Trash2, Building2 } from 'lucide-react'
 import { useOps, openIncidents } from '../store/ops'
 import { useSim, useWorld, type Page } from '../store/sim'
 import { activeAlerts } from '../engine/model'
@@ -10,6 +10,8 @@ const ITEMS: { id: Page; label: string; icon: typeof Zap }[] = [
   { id: 'drainage', label: 'Drainage', icon: Waves },
   { id: 'transport', label: 'Transport', icon: Car },
   { id: 'environment', label: 'Environment', icon: Leaf },
+  { id: 'waste', label: 'Waste', icon: Trash2 },
+  { id: 'buildings', label: 'Buildings', icon: Building2 },
   { id: 'simlab', label: 'Sim Lab', icon: FlaskConical },
   { id: 'alarms', label: 'Alarms', icon: BellRing },
   { id: 'incidents', label: 'Incidents', icon: ClipboardList },

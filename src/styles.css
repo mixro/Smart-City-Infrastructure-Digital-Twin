@@ -372,3 +372,7 @@ textarea { width: 100%; resize: vertical; }
 .toggle.inline .sw { flex: none; }
 .overdue { color: #f87171 !important; }
 .dim { color: var(--dim); }
+
+/* phase 6 */
+.mk.mover .mk-dot { border-radius: 3px; transform: none; width: 14px; height: 10px; }
+.mk.mover .mk-label { opacity: 1; color: #d9f99d; }

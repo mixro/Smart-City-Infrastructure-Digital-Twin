@@ -8,8 +8,9 @@
  */
 import {
   CATCHMENTS, CORRIDOR, ENV_STATIONS, FEEDERS, FLOOD_CELLS, RAIN_GAUGES, REACHES, RESERVOIR, ROADS, ROAD_BY_ID,
-  TRAFFIC_COUNTERS, TRANSFORMERS, WATER_ZONES, type RoadSeg,
+  TRAFFIC_COUNTERS, TRANSFORMERS, WATER_ZONES, FACILITIES, type RoadSeg,
 } from './city'
+import { createWaste, stepWaste, type WasteState } from './waste'
 import {
   bprTravelTime, channelDepth, congestionLevel, energyKWh, energyPerM3, firstOrder, floodCapacityFactor, headToKPa,
   lineCurrent3ph, pumpPowerKW, quadraticHeadLoss, rainCapacityFactor, rationalRunoff, shortestPath, topOilRise,
@@ -45,6 +46,7 @@ export interface Inputs {
 export interface TxState { S: number; P: number; I: number; loading: number; oilTemp: number; energized: boolean; reason: string | null; energyKWh: number; isoTimer: number; lightsOn: boolean }
 export interface SegState { flow: number; cap: number; vc: number; speed: number; tt: number; level: CongestionLevel; depth: number; closure: 'flood' | 'scenario' | null }
 export interface PumpState { running: boolean; pumpsOn: number; flowLs: number; kW: number; kWhPerM3: number; status: 'running' | 'stopped' | 'fault' | 'no supply'; energyKWh: number }
+export interface FacilityState { kW: number; supply: 'grid' | 'backup' | 'none'; waterLs: number; waterOk: boolean; energyKWh: number; eui: number }
 export interface SimEvent { id: number; t: number; severity: Severity; dept: string; text: string; assetId?: string }
 
 export interface World {
@@ -69,6 +71,8 @@ export interface World {
   corridor: { baseMin: number; nowMin: number; path: string[]; basePath: string[]; from: string; to: string; baseKm: number; nowKm: number; affectedNodes: string[] }
   counters: Record<string, { flow: number; speed: number }>
   env: Record<string, { temp: number; rh: number; pm25: number; noise: number; wind: number; windDir: number }>
+  waste: WasteState
+  facilities: Record<string, FacilityState>
   alerts: Record<string, Alert>
   events: SimEvent[]
   eventSeq: number
@@ -109,6 +113,8 @@ export function createWorld(startT: number, seed = 20261210): World {
     corridor: { baseMin: 0, nowMin: 0, path: [], basePath: [], from: CORRIDOR.from, to: CORRIDOR.to, baseKm: 0, nowKm: 0, affectedNodes: [] },
     counters: {},
     env: Object.fromEntries(ENV_STATIONS.map((e) => [e.id, { temp: 27, rh: 70, pm25: 20, noise: 60, wind: 4, windDir: 120 }])),
+    waste: createWaste(),
+    facilities: Object.fromEntries(FACILITIES.map((f) => [f.id, { kW: 0, supply: 'grid' as const, waterLs: 0, waterOk: true, energyKWh: 0, eui: 0 }])),
     alerts: {}, events: [], eventSeq: 0, stepCount: 0,
   }
   return w
@@ -152,6 +158,10 @@ export function step(w: World, dt: number) {
   stepWater(w, dt, h)
   stepTraffic(w, dt, h)
   stepEnvironment(w, dt, h)
+  stepFacilities(w, dt, h)
+  const prevDay = Math.floor((t - dt * 1000 + TZ_OFFSET_H * 3600_000) / 86400_000)
+  if (Math.floor((t + TZ_OFFSET_H * 3600_000) / 86400_000) !== prevDay) w.waste.tonnesToday = 0
+  stepWaste(w.waste, dt, h, t, (id) => w.segs[id].tt, (id) => w.segs[id].speed, (text, id) => pushEvent(w, 'info', 'waste', text, id))
   evaluateAlerts(w)
 }
 
@@ -245,6 +255,7 @@ function stepElectrical(w: World, dt: number, h: number) {
       kva += st.lightsOn ? (def.lights * 0.15) / 0.95 : 0
       if (id === 'TX-01') kva += w.ps01.kW / 0.88
       if (id === 'TX-04') kva += w.ps02.kW / 0.88
+      for (const f of FACILITIES) if (f.tx === id && w.facilities[f.id].supply === 'grid') kva += w.facilities[f.id].kW / 0.9
       if (!st.energized) kva = 0
       const pf = def.profile === 'residential' ? 0.92 : 0.88
       st.S = kva
@@ -414,6 +425,35 @@ function stepEnvironment(w: World, dt: number, h: number) {
   }
 }
 
+const FACILITY_PROFILE: Record<string, (h: number) => number> = {
+  hospital: (h) => 0.72 + 0.28 * Math.exp(-((h - 11) ** 2) / 18),
+  office: (h) => (h >= 7.5 && h < 17.5 ? 0.85 : 0.18),
+  school: (h) => (h >= 7 && h < 15 ? 0.9 : 0.08),
+  market: (h) => (h >= 6 && h < 19 ? 0.65 + 0.35 * Math.exp(-((h - 11) ** 2) / 10) : 0.12),
+  terminal: (h) => (h >= 5 && h < 22 ? 0.75 : 0.3),
+}
+
+/** Public facilities depend on their transformer (power) and water service zone (pressure). */
+function stepFacilities(w: World, dt: number, h: number) {
+  for (const f of FACILITIES) {
+    const st = w.facilities[f.id]
+    const wasSupply = st.supply
+    const gridOn = w.tx[f.tx].energized
+    st.supply = gridOn ? 'grid' : f.backup ? 'backup' : 'none'
+    if (wasSupply !== st.supply) {
+      const sev = st.supply === 'grid' ? 'info' : st.supply === 'backup' ? 'high' : 'critical'
+      pushEvent(w, sev, 'buildings', st.supply === 'grid' ? `${f.id} back on grid supply` : st.supply === 'backup' ? `${f.id} running on backup generator (${f.tx} out)` : `${f.id} without power (${f.tx} out, no backup recorded)`, f.id)
+    }
+    const prof = FACILITY_PROFILE[f.profile](h)
+    st.kW = st.supply === 'none' ? 0 : f.peakKW * prof * (st.supply === 'backup' ? 0.7 : 1) * (1 + ou(w, `fac-${f.id}`, dt, 600, 0.04))
+    st.energyKWh += energyKWh(st.kW, dt)
+    st.eui = st.kW / f.areaM2 * 1000 // W/m²
+    const p = w.zones[f.zone].pressure
+    st.waterOk = p >= 150
+    st.waterLs = f.waterLs * prof * (st.waterOk ? 1 : Math.max(0.1, p / 150))
+  }
+}
+
 // ------------------------------------------------------------------ alerts
 /** Values for alert evaluation: [ruleId, assetId, value]. */
 function alertInputs(w: World): [string, string, number][] {
@@ -435,6 +475,11 @@ function alertInputs(w: World): [string, string, number][] {
     out.push(['road-closed-scenario', s.id, c === 'scenario' ? 1 : 0])
   }
   for (const id in w.gauges) out.push(['data-stale', id, w.gauges[id].stale ? 1 : 0])
+  for (const id in w.waste.bins) out.push(['bin-overflow', id, w.waste.bins[id].fill])
+  for (const id in w.facilities) {
+    const f = w.facilities[id]
+    out.push(['facility-backup', id, f.supply === 'backup' ? 1 : 0], ['facility-no-power', id, f.supply === 'none' ? 1 : 0], ['facility-low-water', id, f.waterOk ? 0 : 1])
+  }
   return out
 }
 
@@ -466,6 +511,8 @@ export function deptForRule(ruleId: string): string {
   if (ruleId.startsWith('reach') || ruleId.startsWith('flood') || ruleId === 'data-stale') return 'drainage'
   if (ruleId.startsWith('zone') || ruleId.startsWith('res') || ruleId.startsWith('pump')) return 'water'
   if (ruleId.startsWith('road')) return 'transport'
+  if (ruleId.startsWith('bin')) return 'waste'
+  if (ruleId.startsWith('facility')) return 'buildings'
   return 'environment'
 }
 

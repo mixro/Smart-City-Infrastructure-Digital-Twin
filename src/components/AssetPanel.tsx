@@ -42,6 +42,8 @@ const SIMS: Record<string, { label: string; page: 'simlab' }[]> = {
   drainage: [{ label: 'Heavy rainfall', page: 'simlab' }],
   transport: [{ label: 'Road closure & rerouting', page: 'simlab' }, { label: 'Heavy rainfall (road accessibility)', page: 'simlab' }],
   environment: [],
+  waste: [{ label: 'Heavy rainfall (route disruption)', page: 'simlab' }, { label: 'Road closure (route disruption)', page: 'simlab' }],
+  buildings: [{ label: 'Feeder outage impact', page: 'simlab' }],
 }
 
 export default function AssetPanel({ sel }: { sel: NonNullable<Selection> }) {
@@ -147,7 +149,7 @@ export default function AssetPanel({ sel }: { sel: NonNullable<Selection> }) {
         })()}
         <div className="row gap wrap" style={{ marginTop: 8 }}>
           <button className="btn" onClick={() => {
-            const id = ops.createIncident({ title: `Reported issue at ${info.id}`, description: 'Manual report (demo).', category: info.dept === 'electrical' ? 'power' : info.dept === 'water' ? 'water' : info.dept === 'drainage' ? 'flooding' : info.dept === 'transport' ? 'traffic' : 'environment', severity: 'medium', assetIds: [info.id], pos: info.pos, createdAt: w.t, source: 'manual' }, w.t)
+            const id = ops.createIncident({ title: `Reported issue at ${info.id}`, description: 'Manual report (demo).', category: info.dept === 'electrical' || info.dept === 'buildings' ? 'power' : info.dept === 'water' ? 'water' : info.dept === 'drainage' ? 'flooding' : info.dept === 'transport' ? 'traffic' : 'environment', severity: 'medium', assetIds: [info.id], pos: info.pos, createdAt: w.t, source: 'manual' }, w.t)
             select({ kind: 'incident', id })
           }}><ShieldAlert size={13} /> Report incident</button>
         </div>

@@ -7,6 +7,8 @@ export const DEPT_COLOR: Record<string, string> = {
   drainage: '#2dd4bf',
   transport: '#a78bfa',
   environment: '#86efac',
+  waste: '#a3e635',
+  buildings: '#f472b6',
   system: '#94a3b8',
 }
 export const CONGESTION_COLOR: Record<CongestionLevel, string> = {

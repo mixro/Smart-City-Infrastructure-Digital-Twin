@@ -6,7 +6,7 @@ import { useMemo, useRef } from 'react'
 import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, Line } from '@react-three/drei'
 import * as THREE from 'three'
-import { ASSETS, FEEDERS, FLOOD_CELLS, GRID_X, GRID_Y, REACHES, RESERVOIR, ROADS, TRANSFORMERS, WATER_MAINS, nodeId, nodePos } from '../engine/city'
+import { ASSETS, FACILITIES, WASTE_VEHICLES, COLLECTION_POINTS, TRANSFER_STATION, FEEDERS, FLOOD_CELLS, GRID_X, GRID_Y, REACHES, RESERVOIR, ROADS, TRANSFORMERS, WATER_MAINS, nodeId, nodePos } from '../engine/city'
 import { dist, pointInPolygon, type XY } from '../engine/geo'
 import { hashRandom } from '../engine/rng'
 import { localHour } from '../engine/model'
@@ -146,6 +146,92 @@ function IncidentBeacons() {
             <meshBasicMaterial color={SEVERITY_COLOR[inc.severity]} toneMapped={false} />
           </mesh>
           <mesh position={[0, 30, 0]}><cylinderGeometry args={[0.6, 0.6, 60]} /><meshBasicMaterial color={SEVERITY_COLOR[inc.severity]} transparent opacity={0.5} /></mesh>
+        </group>
+      ))}
+    </group>
+  )
+}
+
+// ---------------------------------------------------------------- facilities, bins & waste trucks
+function Facilities() {
+  const mats = useRef<Record<string, THREE.MeshStandardMaterial>>({})
+  useFrame(({ clock }) => {
+    const w = world()
+    for (const f of FACILITIES) {
+      const m = mats.current[f.id]
+      if (!m) continue
+      const sup = w.facilities[f.id].supply
+      m.emissive.set(sup === 'grid' ? '#f472b6' : sup === 'backup' ? '#f59e0b' : '#000000')
+      m.emissiveIntensity = sup === 'grid' ? 0.18 : sup === 'backup' ? 0.25 + 0.15 * Math.sin(clock.elapsedTime * 4) : 0
+    }
+  })
+  return (
+    <group>
+      {FACILITIES.map((f) => {
+        const side = Math.sqrt(f.areaM2 / f.floors)
+        const h = f.floors * 4.2
+        return (
+          <group key={f.id} position={V3(f.pos)} onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: f.id }) }}>
+            <mesh position={[0, h / 2, 0]}><boxGeometry args={[side, h, side * 0.8]} /><meshStandardMaterial ref={(m) => { if (m) mats.current[f.id] = m }} color="#4a3a52" roughness={0.6} metalness={0.2} /></mesh>
+            {f.profile === 'hospital' && (
+              <group position={[0, h + 0.6, 0]} rotation-x={-Math.PI / 2}>
+                <mesh><planeGeometry args={[24, 7]} /><meshBasicMaterial color="#ef4444" /></mesh>
+                <mesh><planeGeometry args={[7, 24]} /><meshBasicMaterial color="#ef4444" /></mesh>
+              </group>
+            )}
+          </group>
+        )
+      })}
+    </group>
+  )
+}
+
+function WasteSites() {
+  const bins = useRef<Record<string, THREE.Mesh>>({})
+  useFrame(() => {
+    const w = world()
+    for (const c of COLLECTION_POINTS) {
+      const m = bins.current[c.id]
+      if (!m) continue
+      const f = Math.min(1.2, w.waste.bins[c.id].fill / 100)
+      m.scale.y = Math.max(0.05, f)
+      m.position.y = (8 * Math.max(0.05, f)) / 2
+      ;(m.material as THREE.MeshStandardMaterial).color.set(f >= 1 ? '#ef4444' : f > 0.8 ? '#f59e0b' : '#a3e635')
+    }
+  })
+  return (
+    <group>
+      {COLLECTION_POINTS.map((c) => (
+        <group key={c.id} position={V3(c.pos)}>
+          <mesh position={[0, 4, 0]}><boxGeometry args={[12, 8, 7]} /><meshStandardMaterial color="#334155" transparent opacity={0.35} /></mesh>
+          <mesh ref={(m) => { if (m) bins.current[c.id] = m }}><boxGeometry args={[11, 8, 6]} /><meshStandardMaterial color="#a3e635" emissive="#365314" emissiveIntensity={0.4} /></mesh>
+        </group>
+      ))}
+      <group position={V3(TRANSFER_STATION.pos)}>
+        <mesh position={[0, 7, 0]}><boxGeometry args={[60, 14, 36]} /><meshStandardMaterial color="#3f4a2a" roughness={0.8} /></mesh>
+      </group>
+    </group>
+  )
+}
+
+function WasteTrucks() {
+  const refs = useRef<Record<string, THREE.Group>>({})
+  useFrame(() => {
+    const w = world()
+    for (const v of WASTE_VEHICLES) {
+      const g = refs.current[v.id]
+      const st = w.waste.vehicles[v.id]
+      if (!g || !st) continue
+      g.position.set(st.pos[0], 0, -st.pos[1])
+      g.rotation.y = st.heading
+    }
+  })
+  return (
+    <group>
+      {WASTE_VEHICLES.map((v) => (
+        <group key={v.id} ref={(g) => { if (g) refs.current[v.id] = g }} onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: v.id }) }}>
+          <mesh position={[0, 4.5, 0]}><boxGeometry args={[18, 8, 7]} /><meshStandardMaterial color="#65a30d" emissive="#a3e635" emissiveIntensity={0.25} /></mesh>
+          <mesh position={[10, 3.5, 0]}><boxGeometry args={[5, 6, 6.5]} /><meshStandardMaterial color="#e2e8f0" /></mesh>
         </group>
       ))}
     </group>
@@ -503,14 +589,18 @@ const label = { el: null as HTMLDivElement | null, hover: null as string | null 
 function Pins() {
   const selection = useSim((s) => s.selection)
   const v = useMemo(() => new THREE.Vector3(), [])
+  const groups = useRef<Record<string, THREE.Group>>({})
   useFrame(({ camera, size }) => {
+    const w = world()
+    for (const id in w.waste.vehicles) { const g = groups.current[id]; if (g) g.position.set(w.waste.vehicles[id].pos[0], 0, -w.waste.vehicles[id].pos[1]) }
     const el = label.el
     if (!el) return
     const id = label.hover ?? (selection?.kind === 'asset' ? selection.id : null)
     const a = id ? ASSETS.find((x) => x.id === id) : null
     if (!a || a.type === 'Stormwater channel') { el.style.display = 'none'; return }
     const h = pinHeight(a.id)
-    v.set(a.pos[0], h + 10, -a.pos[1]).project(camera)
+    const p = w.waste.vehicles[a.id]?.pos ?? a.pos
+    v.set(p[0], h + 10, -p[1]).project(camera)
     if (v.z > 1) { el.style.display = 'none'; return }
     el.style.display = 'flex'
     el.style.transform = `translate(-50%, -100%) translate(${((v.x + 1) / 2) * size.width}px, ${((1 - v.y) / 2) * size.height}px)`
@@ -521,7 +611,7 @@ function Pins() {
       {ASSETS.filter((a) => a.type !== 'Stormwater channel').map((a) => {
         const h = pinHeight(a.id)
         return (
-          <group key={a.id} position={V3(a.pos)}>
+          <group key={a.id} position={V3(a.pos)} ref={(g) => { if (g && a.id.startsWith('WV-')) groups.current[a.id] = g }}>
             <mesh position={[0, h, 0]} onPointerOver={(e) => { e.stopPropagation(); label.hover = a.id; document.body.style.cursor = 'pointer' }} onPointerOut={() => { label.hover = null; document.body.style.cursor = '' }}
               onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: a.id }) }}>
               <sphereGeometry args={[selection?.id === a.id ? 7 : 5, 16, 16]} />
@@ -534,7 +624,7 @@ function Pins() {
     </group>
   )
 }
-const pinHeight = (id: string) => (id === 'R-01' ? 78 : id.startsWith('WZ') ? 30 : 38)
+const pinHeight = (id: string) => (id === 'R-01' ? 78 : id.startsWith('WZ') ? 30 : id.startsWith('BLD') ? 52 : id.startsWith('CP') ? 22 : 38)
 
 export default function Twin3D() {
   return (
@@ -554,6 +644,9 @@ export default function Twin3D() {
         <Electrical />
         <Vehicles />
         <Rain />
+        <Facilities />
+        <WasteSites />
+        <WasteTrucks />
         <Pins />
         <IncidentBeacons />
         <OrbitControls makeDefault enableDamping dampingFactor={0.08} maxPolarAngle={1.38} minDistance={150} maxDistance={5200} target={[0, 0, 0]} />
