@@ -38,10 +38,12 @@ export interface Inputs {
   feederTrip: Record<string, boolean>
   pumpFault: Record<string, boolean>
   trafficDemand: number // multiplier, 1 = baseline
+  roadClosures: Record<string, boolean> // scenario road closures by segment id
+  route: { from: string; to: string } // route comparison end points
 }
 
 export interface TxState { S: number; P: number; I: number; loading: number; oilTemp: number; energized: boolean; reason: string | null; energyKWh: number; isoTimer: number; lightsOn: boolean }
-export interface SegState { flow: number; cap: number; vc: number; speed: number; tt: number; level: CongestionLevel; depth: number }
+export interface SegState { flow: number; cap: number; vc: number; speed: number; tt: number; level: CongestionLevel; depth: number; closure: 'flood' | 'scenario' | null }
 export interface PumpState { running: boolean; pumpsOn: number; flowLs: number; kW: number; kWhPerM3: number; status: 'running' | 'stopped' | 'fault' | 'no supply'; energyKWh: number }
 export interface SimEvent { id: number; t: number; severity: Severity; dept: string; text: string; assetId?: string }
 
@@ -64,7 +66,7 @@ export interface World {
   reservoir: { volume: number; levelPct: number; levelM: number }
   zones: Record<string, { demand: number; served: number; pressure: number }>
   segs: Record<string, SegState>
-  corridor: { baseMin: number; nowMin: number; path: string[]; basePath: string[] }
+  corridor: { baseMin: number; nowMin: number; path: string[]; basePath: string[]; from: string; to: string; baseKm: number; nowKm: number; affectedNodes: string[] }
   counters: Record<string, { flow: number; speed: number }>
   env: Record<string, { temp: number; rh: number; pm25: number; noise: number; wind: number; windDir: number }>
   alerts: Record<string, Alert>
@@ -84,6 +86,8 @@ export function defaultInputs(): Inputs {
     feederTrip: { F1: false, F2: false, F3: false },
     pumpFault: { 'PS-01': false, 'PS-02': false },
     trafficDemand: 1,
+    roadClosures: {},
+    route: { from: CORRIDOR.from, to: CORRIDOR.to },
   }
 }
 
@@ -101,8 +105,8 @@ export function createWorld(startT: number, seed = 20261210): World {
     ps02: { running: true, pumpsOn: 1, flowLs: 0, kW: 0, kWhPerM3: 0, status: 'running', energyKWh: 0 },
     reservoir: { volume: RESERVOIR.capacityM3 * 0.62, levelPct: 62, levelM: RESERVOIR.depthM * 0.62 },
     zones: Object.fromEntries(WATER_ZONES.map((z) => [z.id, { demand: 0, served: 0, pressure: 300 }])),
-    segs: Object.fromEntries(ROADS.map((s) => [s.id, { flow: 0, cap: s.capacity, vc: 0, speed: s.freeSpeed, tt: 0, level: 'free' as CongestionLevel, depth: 0 }])),
-    corridor: { baseMin: 0, nowMin: 0, path: [], basePath: [] },
+    segs: Object.fromEntries(ROADS.map((s) => [s.id, { flow: 0, cap: s.capacity, vc: 0, speed: s.freeSpeed, tt: 0, level: 'free' as CongestionLevel, depth: 0, closure: null }])),
+    corridor: { baseMin: 0, nowMin: 0, path: [], basePath: [], from: CORRIDOR.from, to: CORRIDOR.to, baseKm: 0, nowKm: 0, affectedNodes: [] },
     counters: {},
     env: Object.fromEntries(ENV_STATIONS.map((e) => [e.id, { temp: 27, rh: 70, pm25: 20, noise: 60, wind: 4, windDir: 120 }])),
     alerts: {}, events: [], eventSeq: 0, stepCount: 0,
@@ -342,7 +346,9 @@ function stepTraffic(w: World, dt: number, h: number) {
   for (const s of ROADS) {
     const st = w.segs[s.id]
     st.depth = s.floodCell ? w.flood[s.floodCell].depth : 0
-    st.cap = s.capacity * rainF * floodCapacityFactor(st.depth)
+    const userClosed = !!w.inputs.roadClosures[s.id]
+    st.cap = userClosed ? 0 : s.capacity * rainF * floodCapacityFactor(st.depth)
+    st.closure = userClosed ? 'scenario' : st.cap <= 0 ? 'flood' : null
     const noise = 1 + ou(w, `rd-${s.id}`, dt, 420, 0.07)
     const demand = s.capacity * DEMAND_RATIO[s.cls] * prof * noise * 0.62
     if (st.cap <= 0) {
@@ -368,20 +374,29 @@ function stepTraffic(w: World, dt: number, h: number) {
     st.level = congestionLevel(st.vc, closed)
   }
   // corridor route analysis every simulated minute (keeps graph search out of every step)
-  if (w.stepCount % Math.max(1, Math.round(60 / dt)) === 0 || w.corridor.basePath.length === 0) {
-    const edges = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b }))
-    const now = shortestPath(edges, CORRIDOR.from, CORRIDOR.to, (id) => w.segs[id].tt)
-    const base = shortestPath(edges, CORRIDOR.from, CORRIDOR.to, (id) => {
-      const s = ROAD_BY_ID.get(id)!
-      const st = w.segs[id]
-      return bprTravelTime((s.length / 1000 / s.freeSpeed) * 60, Math.min(st.flow || s.capacity * 0.5, s.capacity), s.capacity)
-    })
-    w.corridor = { nowMin: now.cost, path: now.edges, baseMin: base.cost, basePath: base.edges }
-  }
+  const routeChanged = w.corridor.from !== w.inputs.route.from || w.corridor.to !== w.inputs.route.to
+  if (routeChanged || w.stepCount % Math.max(1, Math.round(60 / dt)) === 0 || w.corridor.basePath.length === 0) computeRoutes(w)
   for (const c of TRAFFIC_COUNTERS) {
     const st = w.segs[c.seg]
     w.counters[c.id] = { flow: st.flow, speed: st.speed }
   }
+}
+
+/** Route comparison: current network (closures, flooding, congestion) vs a no-closure baseline at today's demand. */
+export function computeRoutes(w: World) {
+  const { from, to } = w.inputs.route
+  const edges = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b }))
+  const now = shortestPath(edges, from, to, (id) => w.segs[id].tt)
+  const base = shortestPath(edges, from, to, (id) => {
+    const s = ROAD_BY_ID.get(id)!
+    const st = w.segs[id]
+    return bprTravelTime((s.length / 1000 / s.freeSpeed) * 60, Math.min(st.flow || s.capacity * 0.5, s.capacity), s.capacity)
+  })
+  const km = (ids: string[]) => ids.reduce((a, id) => a + ROAD_BY_ID.get(id)!.length, 0) / 1000
+  // intersections at either end of a closed segment
+  const affected = new Set<string>()
+  for (const s of ROADS) if (w.segs[s.id].cap <= 0) { affected.add(s.a); affected.add(s.b) }
+  w.corridor = { nowMin: now.cost, path: now.edges, baseMin: base.cost, basePath: base.edges, from, to, baseKm: km(base.edges), nowKm: km(now.edges), affectedNodes: [...affected] }
 }
 
 function stepEnvironment(w: World, dt: number, h: number) {
@@ -414,7 +429,11 @@ function alertInputs(w: World): [string, string, number][] {
   out.push(['pump-fault', 'PS-01', w.ps01.status === 'fault' || w.ps01.status === 'no supply' ? 0 : 1])
   out.push(['pump-fault', 'PS-02', w.ps02.running ? 1 : 0])
   for (const id in w.env) out.push(['pm25-high', id, w.env[id].pm25])
-  for (const s of ROADS) if (s.cls !== 'local' || s.floodCell) out.push(['road-closed', s.id, w.segs[s.id].cap <= 0 ? 1 : 0])
+  for (const s of ROADS) {
+    const c = w.segs[s.id].closure
+    if (s.cls !== 'local' || s.floodCell) out.push(['road-closed', s.id, c === 'flood' ? 1 : 0])
+    out.push(['road-closed-scenario', s.id, c === 'scenario' ? 1 : 0])
+  }
   for (const id in w.gauges) out.push(['data-stale', id, w.gauges[id].stale ? 1 : 0])
   return out
 }

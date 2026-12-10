@@ -11,7 +11,7 @@ A frontend-only digital twin demonstration for a **Dar es Salaam reference zone*
 - **3D twin (Three.js / React Three Fiber)**: procedural building massing with night-time window lighting, roads, channels with rising water, flood water planes, reservoir level, spinning pumps, energised/de-energised transformers, streetlights that go dark during outages, moving vehicles and rain.
 - **Asset panel**: status, condition, data mode, source, schematic location, live telemetry with unit, timestamp, data mode (SIM/CALC), quality and formula, trend chart, engineering attributes, related assets, alarms.
 - **Department dashboards**: electrical, water, drainage, transport and environment trends and asset tables.
-- **Simulation Lab**: heavy rainfall cross-department scenario with a live cascade tracker and report export (Markdown, CSV, print), feeder outage, pump failure and traffic demand controls.
+- **Simulation Lab**: heavy rainfall cross-department scenario with a live cascade tracker and report export (Markdown, CSV, print), feeder outage, pump failure, road closure with route comparison, and traffic demand controls.
 - **Alarms**: threshold rules with hysteresis, acknowledgement, event log.
 
 ## Correlated simulation
@@ -63,7 +63,7 @@ src/
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Shell, 2D map + layers, 3D twin, asset panel, simulated telemetry, department dashboards, alarms and timeline, heavy rainfall scenario with report, feeder outage and pump failure | Done |
-| 2 | Road closure and rerouting scenario | Planned |
+| 2 | Road closure and rerouting scenario: close roads on the map or 3D view, compare routes between named points against a no-closure baseline, affected intersections, barriers in 3D | Done |
 | 3 | Time playback (scrub back through recorded history) | Planned |
 | 4 | Incidents and work orders on the map | Planned |
 | 5 | PDF report export | Planned |

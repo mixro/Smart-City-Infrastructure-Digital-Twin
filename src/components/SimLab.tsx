@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { CloudRain, Play, Square, FileText, Zap, Droplets, Car, CheckCircle2, Circle } from 'lucide-react'
+import { CloudRain, Play, Square, FileText, Zap, Droplets, Car, CheckCircle2, Circle, Construction, MousePointerClick, X } from 'lucide-react'
 import { useSim, useWorld } from '../store/sim'
 import { MODEL_VERSION, scenarioIntensity } from '../engine/model'
-import { FEEDERS } from '../engine/city'
+import { FEEDERS, ROAD_BY_ID, ROUTE_POINTS } from '../engine/city'
 import { Section } from './common'
 import { STEPS, currentRecord } from '../lib/scenarioTracker'
 import { DEPT_COLOR } from '../lib/theme'
@@ -95,6 +95,8 @@ export default function SimLab() {
         </div>
       </Section>
 
+      <RoadClosure />
+
       <Section title="Traffic demand" right={<Car size={14} color={DEPT_COLOR.transport} />}>
         <div className="form">
           <label>Demand multiplier <output>{w.inputs.trafficDemand.toFixed(2)}×</output>
@@ -112,5 +114,44 @@ export default function SimLab() {
         </ul>
       </Section>
     </div>
+  )
+}
+
+function RoadClosure() {
+  const w = useWorld()
+  const { pickRoads, setPickRoads, toggleRoadClosure, clearRoadClosures, setRoute, setView, view, select } = useSim()
+  const closed = Object.keys(w.inputs.roadClosures)
+  const c = w.corridor
+  const name = (id: string) => ROUTE_POINTS.find((p) => p.id === id)?.name ?? id
+  const delay = c.nowMin - c.baseMin
+  const rerouted = c.path.join() !== c.basePath.join()
+  return (
+    <Section title="Road closure · rerouting" right={<Construction size={14} color={DEPT_COLOR.transport} />}>
+      <p className="note">Close road segments and compare the modelled route against a baseline with no closures or flooding. Travel times use the BPR link model with current demand.</p>
+      <div className="route-sel">
+        <label>From<select value={w.inputs.route.from} onChange={(e) => setRoute(e.target.value, w.inputs.route.to)}>{ROUTE_POINTS.map((p) => <option key={p.id} value={p.id} disabled={p.id === w.inputs.route.to}>{p.name}</option>)}</select></label>
+        <label>To<select value={w.inputs.route.to} onChange={(e) => setRoute(w.inputs.route.from, e.target.value)}>{ROUTE_POINTS.map((p) => <option key={p.id} value={p.id} disabled={p.id === w.inputs.route.from}>{p.name}</option>)}</select></label>
+      </div>
+      <div className="route-cmp">
+        <div><span>Baseline</span><b>{isFinite(c.baseMin) ? c.baseMin.toFixed(1) : '—'}<small>min</small></b><em>{c.baseKm.toFixed(1)} km · {c.basePath.length} segments</em></div>
+        <div className={delay > 0.3 ? 'worse' : ''}><span>Now</span><b>{isFinite(c.nowMin) ? c.nowMin.toFixed(1) : 'No route'}<small>{isFinite(c.nowMin) ? 'min' : ''}</small></b><em>{c.nowKm.toFixed(1)} km · {c.path.length} segments</em></div>
+        <div className={delay > 0.3 ? 'worse' : ''}><span>Impact</span><b>{isFinite(delay) ? `${delay >= 0 ? '+' : ''}${delay.toFixed(1)}` : '∞'}<small>min</small></b><em>{rerouted ? 'diverted route' : 'same route'}</em></div>
+      </div>
+      <p className="hint">{name(c.from)} → {name(c.to)}. Solid outline is the current route; dotted is the baseline. Red rings mark intersections next to closed roads ({c.affectedNodes.length}).</p>
+      <div className="row gap">
+        <button className={`btn ${pickRoads ? 'primary' : ''}`} onClick={() => { setPickRoads(!pickRoads); if (!pickRoads && view !== 'map') setView('map') }}><MousePointerClick size={14} /> {pickRoads ? 'Done picking' : 'Pick roads to close'}</button>
+        <button className="btn" disabled={!closed.length} onClick={clearRoadClosures}>Reopen all</button>
+      </div>
+      {closed.length > 0 && (
+        <div className="chips" style={{ marginTop: 8 }}>
+          {closed.map((id) => (
+            <span key={id} className="rel closed-chip">
+              <button onClick={() => select({ kind: 'road', id })} title={ROAD_BY_ID.get(id)?.name}>{id}</button>
+              <button onClick={() => toggleRoadClosure(id)} aria-label={`Reopen ${id}`}><X size={11} /></button>
+            </span>
+          ))}
+        </div>
+      )}
+    </Section>
   )
 }

@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { X, MapPin, Link2, FlaskConical, Wrench, ShieldAlert } from 'lucide-react'
+import { X, MapPin, Link2, FlaskConical, Wrench, ShieldAlert, Construction } from 'lucide-react'
 import { useSim, useWorld, type Selection } from '../store/sim'
 import { ASSET_BY_ID, DEPT_LABEL, FLOOD_CELLS, ROAD_BY_ID, ROADS, type Attr, type Dept } from '../engine/city'
 import { readingsFor } from '../engine/telemetry'
@@ -39,13 +39,13 @@ const SIMS: Record<string, { label: string; page: 'simlab' }[]> = {
   electrical: [{ label: 'Feeder outage impact', page: 'simlab' }],
   water: [{ label: 'Pump failure', page: 'simlab' }],
   drainage: [{ label: 'Heavy rainfall', page: 'simlab' }],
-  transport: [{ label: 'Heavy rainfall (road accessibility)', page: 'simlab' }],
+  transport: [{ label: 'Road closure & rerouting', page: 'simlab' }, { label: 'Heavy rainfall (road accessibility)', page: 'simlab' }],
   environment: [],
 }
 
 export default function AssetPanel({ sel }: { sel: NonNullable<Selection> }) {
   const w = useWorld()
-  const { select, history, focusParam, setFocusParam, setPage, tick } = useSim()
+  const { select, history, focusParam, setFocusParam, setPage, tick, toggleRoadClosure } = useSim()
   const info = infoFor(sel)
   const readings = info ? readingsFor(w, info.id) : []
   const numeric = readings.filter((r) => typeof r.value === 'number' || r.value === null)
@@ -113,6 +113,15 @@ export default function AssetPanel({ sel }: { sel: NonNullable<Selection> }) {
       {info.related.length > 0 && (
         <Section title="Related assets" right={<Link2 size={13} />}>
           <div className="chips">{info.related.map((r) => <button key={r} className="rel" onClick={() => goRelated(r)}>{r}</button>)}</div>
+        </Section>
+      )}
+
+      {sel.kind === 'road' && (
+        <Section title="Road closure scenario" right={<Construction size={13} />}>
+          <button className={`btn ${w.inputs.roadClosures[info.id] ? '' : 'danger'}`} onClick={() => toggleRoadClosure(info.id)}>
+            {w.inputs.roadClosures[info.id] ? 'Reopen this road' : 'Close this road (scenario)'}
+          </button>
+          <p className="note">Closures are scenario inputs only. Traffic reroutes in the model; see the route comparison in the Sim Lab.</p>
         </Section>
       )}
 

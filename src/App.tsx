@@ -15,6 +15,8 @@ const Twin3D = lazy(() => import('./components/Twin3D'))
 export default function App() {
   const view = useSim((s) => s.view)
   const reportOpen = useSim((s) => s.reportOpen)
+  const pickRoads = useSim((s) => s.pickRoads)
+  const setPickRoads = useSim((s) => s.setPickRoads)
   useEffect(() => {
     startLoop()
     const onKey = (e: KeyboardEvent) => {
@@ -36,6 +38,7 @@ export default function App() {
         </Suspense>
         {view === 'map' && <RainOverlay />}
         {view === 'map' && <LayerPanel />}
+        {pickRoads && <div className="pick-banner">Click a road to close or reopen it <button onClick={() => setPickRoads(false)}>Done</button></div>}
         <div className="watermark">SIMULATED · DEMONSTRATION DATA</div>
       </main>
       <ContextPanel />

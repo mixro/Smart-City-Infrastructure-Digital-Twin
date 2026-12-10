@@ -48,6 +48,11 @@ interface SimState {
   basemap: 'loading' | 'ok' | 'fallback'
   focusParam: string | null
   reportOpen: boolean
+  pickRoads: boolean
+  setPickRoads: (v: boolean) => void
+  toggleRoadClosure: (id: string) => void
+  clearRoadClosures: () => void
+  setRoute: (from: string, to: string) => void
   setRunning: (r: boolean) => void
   setSpeed: (s: number) => void
   setView: (v: View) => void
@@ -82,6 +87,23 @@ export const useSim = create<SimState>((set, get) => ({
   basemap: 'loading',
   focusParam: null,
   reportOpen: false,
+  pickRoads: false,
+  setPickRoads: (pickRoads) => set({ pickRoads }),
+  toggleRoadClosure: (id) => {
+    const w = get().world
+    const closed = !w.inputs.roadClosures[id]
+    if (closed) w.inputs.roadClosures[id] = true
+    else delete w.inputs.roadClosures[id]
+    pushEvent(w, closed ? 'medium' : 'info', 'transport', closed ? `Road ${id} closed (scenario); traffic rerouting` : `Road ${id} reopened (scenario)`, id)
+    set({ tick: get().tick + 1 })
+  },
+  clearRoadClosures: () => {
+    const w = get().world
+    if (Object.keys(w.inputs.roadClosures).length) pushEvent(w, 'info', 'transport', 'All scenario road closures cleared')
+    w.inputs.roadClosures = {}
+    set({ tick: get().tick + 1 })
+  },
+  setRoute: (from, to) => { get().world.inputs.route = { from, to }; set({ tick: get().tick + 1 }) },
   setRunning: (running) => set({ running }),
   setSpeed: (speed) => set({ speed }),
   setView: (view) => set({ view }),
@@ -155,3 +177,6 @@ export function useWorld(): World {
   useSim((s) => s.tick)
   return useSim.getState().world
 }
+
+// expose the store for debugging and automated browser checks in development builds
+if (import.meta.env.DEV) (window as unknown as { __sim: typeof useSim }).__sim = useSim

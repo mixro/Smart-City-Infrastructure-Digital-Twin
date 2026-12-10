@@ -288,3 +288,15 @@ export const ROAD_BY_ID = new Map(ROADS.map((r) => [r.id, r]))
 
 /** Reference corridor used for route-impact analysis (west edge → east edge on the arterial row). */
 export const CORRIDOR = { from: nodeId(0, 3), to: nodeId(6, 3), name: 'West → East cross-town trip' }
+
+/** Named route end points for the route comparison tool. */
+export const ROUTE_POINTS: { id: string; name: string }[] = [
+  { id: nodeId(0, 3), name: 'West gate' },
+  { id: nodeId(6, 3), name: 'East gate' },
+  { id: nodeId(3, 6), name: 'North gate' },
+  { id: nodeId(3, 0), name: 'South gate' },
+  { id: nodeId(0, 6), name: 'North-west corner' },
+  { id: nodeId(6, 0), name: 'South-east corner' },
+  { id: nodeId(5, 5), name: 'Substation district' },
+  { id: nodeId(1, 1), name: 'South-west estate' },
+]

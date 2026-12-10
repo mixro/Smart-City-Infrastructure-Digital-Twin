@@ -39,8 +39,8 @@ const LAYER_GROUPS: Record<LayerId, string[]> = {
   zones: ['tw-zones-fill', 'tw-zones-line'],
   catchments: ['tw-catch-line'],
   flood: ['tw-flood-fill', 'tw-flood-line'],
-  roads: ['tw-roads-casing', 'tw-roads'],
-  corridor: ['tw-corridor-base', 'tw-corridor'],
+  roads: ['tw-roads-casing', 'tw-roads', 'tw-roads-closed'],
+  corridor: ['tw-corridor-base', 'tw-corridor', 'tw-route-nodes'],
   drainage: ['tw-drain-bed', 'tw-drain-flow'],
   water: ['tw-water-bed', 'tw-water-flow'],
   power: ['tw-power'],
@@ -132,6 +132,7 @@ export default function MapView() {
     map.addSource('drainage', { type: 'geojson', data: G.drainageFC(w) })
     map.addSource('water', { type: 'geojson', data: G.waterFC(w) })
     map.addSource('power', { type: 'geojson', data: G.powerFC(w) })
+    map.addSource('routeNodes', { type: 'geojson', data: G.routeNodesFC(w) })
     map.addSource('vehicles', { type: 'geojson', data: G.vehiclesFC() })
 
     map.addLayer({ id: 'tw-zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['case', ['==', ['get', 'low'], 1], 0.22, 0.06] } })
@@ -141,8 +142,14 @@ export default function MapView() {
     map.addLayer({ id: 'tw-flood-line', type: 'line', source: 'flood', paint: { 'line-color': ['case', ['>', ['get', 'depth'], 0.3], '#ef4444', ['>', ['get', 'depth'], 0.05], '#60a5fa', '#334155'], 'line-width': ['case', ['>', ['get', 'depth'], 0.05], 2, 1], 'line-dasharray': [3, 2] } })
     map.addLayer({ id: 'tw-roads-casing', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f172a', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, ['*', ['get', 'width'], 0.9], 17, ['*', ['get', 'width'], 3.2]] } })
     map.addLayer({ id: 'tw-roads', type: 'line', source: 'roads', layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, ['*', ['get', 'width'], 0.45], 17, ['*', ['get', 'width'], 1.8]] } })
+    map.addLayer({ id: 'tw-roads-closed', type: 'line', source: 'roads', filter: ['==', ['get', 'user'], 1], paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 3, 17, 9], 'line-dasharray': [0.6, 0.6], 'line-opacity': 0.9 } })
     map.addLayer({ id: 'tw-corridor-base', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'base'], paint: { 'line-color': '#e2e8f0', 'line-width': 2, 'line-opacity': 0.5, 'line-dasharray': [1, 2] } })
     map.addLayer({ id: 'tw-corridor', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'now'], paint: { 'line-color': '#f8fafc', 'line-width': 1.5, 'line-opacity': 0.8, 'line-gap-width': 6, 'line-blur': 0.5 } })
+    map.addLayer({ id: 'tw-route-nodes', type: 'circle', source: 'routeNodes', paint: {
+      'circle-radius': ['match', ['get', 'kind'], 'affected', 9, 7],
+      'circle-color': ['match', ['get', 'kind'], 'affected', 'rgba(0,0,0,0)', 'from', '#f8fafc', '#0f172a'],
+      'circle-stroke-color': ['match', ['get', 'kind'], 'affected', '#f43f5e', '#f8fafc'],
+      'circle-stroke-width': ['match', ['get', 'kind'], 'affected', 2, 2.5] } })
     map.addLayer({ id: 'tw-drain-bed', type: 'line', source: 'drainage', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f3b3a', 'line-width': ['*', ['get', 'width'], 1.6] } })
     map.addLayer({ id: 'tw-drain-flow', type: 'line', source: 'drainage', layout: { 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
     map.addLayer({ id: 'tw-water-bed', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': '#0c3a57', 'line-width': ['+', ['get', 'width'], 2] } })
@@ -157,7 +164,13 @@ export default function MapView() {
       if (p) popup.setLngLat(e.lngLat).setHTML(`<b>${p.name}</b><br/>${p.level === 'closed' ? 'Impassable (simulated flooding)' : `${p.speed} km/h · ${p.level}`}<br/><span class="sim-tag">SIMULATED</span>`).addTo(map)
     })
     map.on('mouseleave', 'tw-roads', () => { map.getCanvas().style.cursor = ''; popup.remove() })
-    map.on('click', 'tw-roads', (e) => { const id = e.features?.[0]?.properties?.id; if (id) useSim.getState().select({ kind: 'road', id }) })
+    map.on('click', 'tw-roads', (e) => {
+      const id = e.features?.[0]?.properties?.id
+      if (!id) return
+      const st = useSim.getState()
+      if (st.pickRoads) st.toggleRoadClosure(id)
+      else st.select({ kind: 'road', id })
+    })
     map.on('click', 'tw-flood-fill', (e) => { const id = e.features?.[0]?.properties?.id; if (id) useSim.getState().select({ kind: 'flood', id }) })
     map.on('click', 'tw-drain-flow', (e) => { const id = e.features?.[0]?.properties?.id; if (id) useSim.getState().select({ kind: 'asset', id }) })
     for (const l of ['tw-flood-fill', 'tw-drain-flow']) {
@@ -195,6 +208,7 @@ export default function MapView() {
     set('water', G.waterFC(w))
     set('power', G.powerFC(w))
     set('corridor', G.corridorFC(w))
+    set('routeNodes', G.routeNodesFC(w))
     const sev = new Map<string, number>()
     for (const al of activeAlerts(w)) sev.set(al.assetId, Math.max(sev.get(al.assetId) ?? -1, SEVERITY_ORDER.indexOf(al.severity)))
     for (const [id, m] of markers.current) {

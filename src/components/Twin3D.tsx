@@ -95,11 +95,35 @@ function Roads() {
         const width = s.lanes * 4 + 6
         const mid: XY = [(s.pts[0][0] + s.pts[1][0]) / 2, (s.pts[0][1] + s.pts[1][1]) / 2]
         return (
-          <mesh key={s.id} position={V3(mid, 0.3)} onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'road', id: s.id }) }}>
+          <mesh key={s.id} position={V3(mid, 0.3)} onClick={(e) => { e.stopPropagation(); const st = useSim.getState(); if (st.pickRoads) st.toggleRoadClosure(s.id); else st.select({ kind: 'road', id: s.id }) }}>
             <boxGeometry args={horiz ? [s.length + width, 0.6, width] : [width, 0.6, s.length + width]} />
             <meshStandardMaterial ref={(m) => { if (m) mats.current[s.id] = m }} color="#1b2638" roughness={0.9} emissive="#22c55e" emissiveIntensity={1} />
           </mesh>
         )
+      })}
+    </group>
+  )
+}
+
+/** Red/white barriers at both ends of scenario-closed roads. */
+function Barriers() {
+  const closures = useSim((st) => Object.keys(st.world.inputs.roadClosures).join())
+  useSim((st) => st.tick)
+  const ids = closures ? closures.split(',') : []
+  return (
+    <group>
+      {ids.flatMap((id) => {
+        const s = ROADS.find((r) => r.id === id)
+        if (!s) return []
+        const [a, b] = s.pts
+        const L = s.length
+        const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L
+        const horiz = a[1] === b[1]
+        return [30, L - 30].map((d, k) => (
+          <group key={`${id}-${k}`} position={V3([a[0] + ux * d, a[1] + uy * d], 0)} rotation-y={horiz ? Math.PI / 2 : 0}>
+            {[-8, 0, 8].map((o, j) => <mesh key={j} position={[o, 3, 0]}><boxGeometry args={[6.5, 3, 1.5]} /><meshStandardMaterial color={j % 2 ? '#f8fafc' : '#dc2626'} emissive={j % 2 ? '#94a3b8' : '#dc2626'} emissiveIntensity={0.5} /></mesh>)}
+          </group>
+        ))
       })}
     </group>
   )
@@ -498,6 +522,7 @@ export default function Twin3D() {
         <Lighting />
         <Ground />
         <Roads />
+        <Barriers />
         <Buildings />
         <Streetlights />
         <Drainage />

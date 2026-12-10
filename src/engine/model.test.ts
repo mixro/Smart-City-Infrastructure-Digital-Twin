@@ -135,3 +135,32 @@ describe('history ring buffer', () => {
     expect(h.get('k')).toEqual([[3, 30], [4, 40], [5, 50]])
   })
 })
+
+describe('road closure scenario', () => {
+  it('closing a segment on the best route reroutes and lengthens the trip', () => {
+    const w = createWorld(START)
+    advance(w, 900)
+    const before = w.corridor.nowMin
+    const victim = w.corridor.path[2]
+    w.inputs.roadClosures[victim] = true
+    advance(w, 60)
+    expect(w.segs[victim].closure).toBe('scenario')
+    expect(w.segs[victim].level).toBe('closed')
+    expect(w.corridor.path).not.toContain(victim)
+    expect(w.corridor.nowMin).toBeGreaterThan(before)
+    expect(w.corridor.affectedNodes.length).toBe(2)
+    expect(activeAlerts(w).some((a) => a.ruleId === 'road-closed-scenario' && a.assetId === victim)).toBe(true)
+    delete w.inputs.roadClosures[victim]
+    advance(w, 60)
+    expect(w.segs[victim].closure).toBe(null)
+    expect(activeAlerts(w).some((a) => a.assetId === victim)).toBe(false)
+  })
+
+  it('route end points are configurable', () => {
+    const w = createWorld(START)
+    w.inputs.route = { from: 'N3_0', to: 'N3_6' }
+    advance(w, 60)
+    expect(w.corridor.from).toBe('N3_0')
+    expect(w.corridor.nowKm).toBeCloseTo(1.8, 6)
+  })
+})
