@@ -11,6 +11,8 @@ import { dist, pointInPolygon, type XY } from '../engine/geo'
 import { hashRandom } from '../engine/rng'
 import { localHour } from '../engine/model'
 import { useSim, viewWorld } from '../store/sim'
+import { useOps } from '../store/ops'
+import { SEVERITY_COLOR } from '../lib/theme'
 import { updateVehicles, vehicles } from '../lib/vehicles'
 import { CONGESTION_COLOR, DEPT_COLOR, fillColor } from '../lib/theme'
 
@@ -125,6 +127,27 @@ function Barriers() {
           </group>
         ))
       })}
+    </group>
+  )
+}
+
+/** Pulsing beacons over open incidents. */
+function IncidentBeacons() {
+  const incidents = useOps((s) => s.incidents)
+  const refs = useRef<THREE.Mesh[]>([])
+  useFrame(({ clock }) => refs.current.forEach((m, i) => { if (m) { m.position.y = 70 + 6 * Math.sin(clock.elapsedTime * 2 + i); m.rotation.y = clock.elapsedTime } }))
+  const open = Object.values(incidents).filter((i) => i.status !== 'Closed')
+  return (
+    <group>
+      {open.map((inc, i) => (
+        <group key={inc.id} position={V3(inc.pos)}>
+          <mesh ref={(m) => { if (m) refs.current[i] = m }} rotation-x={Math.PI} onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'incident', id: inc.id }) }}>
+            <coneGeometry args={[9, 18, 4]} />
+            <meshBasicMaterial color={SEVERITY_COLOR[inc.severity]} toneMapped={false} />
+          </mesh>
+          <mesh position={[0, 30, 0]}><cylinderGeometry args={[0.6, 0.6, 60]} /><meshBasicMaterial color={SEVERITY_COLOR[inc.severity]} transparent opacity={0.5} /></mesh>
+        </group>
+      ))}
     </group>
   )
 }
@@ -532,6 +555,7 @@ export default function Twin3D() {
         <Vehicles />
         <Rain />
         <Pins />
+        <IncidentBeacons />
         <OrbitControls makeDefault enableDamping dampingFactor={0.08} maxPolarAngle={1.38} minDistance={150} maxDistance={5200} target={[0, 0, 0]} />
       </Canvas>
       <div className="pin-label pin-float" ref={(el) => { label.el = el }} style={{ display: 'none' }} />

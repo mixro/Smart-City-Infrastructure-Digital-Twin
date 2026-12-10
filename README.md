@@ -65,7 +65,7 @@ src/
 | 1 | Shell, 2D map + layers, 3D twin, asset panel, simulated telemetry, department dashboards, alarms and timeline, heavy rainfall scenario with report, feeder outage and pump failure | Done |
 | 2 | Road closure and rerouting scenario: close roads on the map or 3D view, compare routes between named points against a no-closure baseline, affected intersections, barriers in 3D | Done |
 | 3 | Time playback: click the timeline to view any recorded state (2-minute snapshots, about 6.5 h), step and play through it, return to live, or resume the live simulation from that moment | Done |
-| 4 | Incidents and work orders on the map | Planned |
+| 4 | Incidents and work orders: auto-created from critical alarms or reported from any asset, full status workflow with audit timeline, team assignment, work orders with priority/due time/findings/completion notes, separate authorised condition review, markers on the map and beacons in 3D | Done |
 | 5 | PDF report export | Planned |
 | 6 | Waste, buildings and public facilities modules | Planned |
 

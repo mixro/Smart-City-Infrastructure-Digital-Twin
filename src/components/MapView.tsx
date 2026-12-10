@@ -10,7 +10,8 @@ import { SEVERITY_ORDER } from '../engine/alerts'
 import { useSim, viewWorld, type LayerId } from '../store/sim'
 import * as G from '../lib/geojson'
 import { updateVehicles } from '../lib/vehicles'
-import { DEPT_COLOR } from '../lib/theme'
+import { DEPT_COLOR, SEVERITY_COLOR } from '../lib/theme'
+import { useOps } from '../store/ops'
 
 // bundlers relocate MapLibre's worker; point it at the Vite-bundled copy
 maplibregl.setWorkerUrl(workerUrl)
@@ -46,6 +47,7 @@ const LAYER_GROUPS: Record<LayerId, string[]> = {
   power: ['tw-power'],
   vehicles: ['tw-vehicles'],
   assets: [],
+  incidents: [],
 }
 
 // dash animation frames (marching ants), see MapLibre "animate a line" pattern
@@ -58,6 +60,7 @@ export default function MapView() {
   const el = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MLMap | null>(null)
   const markers = useRef(new Map<string, HTMLDivElement>())
+  const opsMarkers = useRef(new Map<string, maplibregl.Marker>())
   const layers = useSim((s) => s.layers)
   const selection = useSim((s) => s.selection)
   const ready = useRef(false)
@@ -66,6 +69,7 @@ export default function MapView() {
     let cancelled = false
     let raf = 0
     let map: MLMap | null = null
+    let unsubOps: (() => void) | null = null
     resolveStyle().then(({ style, ok }) => {
       if (cancelled || !el.current) return
       useSim.getState().setBasemap(ok ? 'ok' : 'fallback')
@@ -83,6 +87,8 @@ export default function MapView() {
         addLayers(map)
         addMarkers(map)
         ready.current = true
+        syncOps(map)
+        unsubOps = useOps.subscribe(() => map && syncOps(map))
         applyVisibility(map, useSim.getState().layers)
         refresh(map)
         let lastData = 0, lastDash = 0, dashStep = 0, lastT = performance.now()
@@ -106,7 +112,7 @@ export default function MapView() {
         raf = requestAnimationFrame(loop)
       })
     })
-    return () => { cancelled = true; cancelAnimationFrame(raf); map?.remove(); mapRef.current = null; ready.current = false; markers.current.clear() }
+    return () => { cancelled = true; cancelAnimationFrame(raf); unsubOps?.(); opsMarkers.current.clear(); map?.remove(); mapRef.current = null; ready.current = false; markers.current.clear() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -198,6 +204,37 @@ export default function MapView() {
     }
   }
 
+  /** Incident and work-order markers, kept in step with the ops store. */
+  function syncOps(map: MLMap) {
+    const { incidents, workOrders } = useOps.getState()
+    const want = new Map<string, { pos: [number, number]; html: string; cls: string; color: string; sel: { kind: 'incident' | 'wo'; id: string } }>()
+    for (const i of Object.values(incidents)) if (i.status !== 'Closed')
+      want.set(i.id, { pos: i.pos, cls: `inc ${i.status === 'Open' || i.status === 'Reopened' ? 'new' : ''}`, color: SEVERITY_COLOR[i.severity], html: `<span class="inc-ico">!</span><span class="mk-label">${i.id} · ${i.status}</span>`, sel: { kind: 'incident', id: i.id } })
+    let k = 0
+    for (const o of Object.values(workOrders)) if (o.status !== 'Closed') {
+      const a = ASSETS.find((x) => x.id === o.assetId)
+      const base = a ? a.pos : incidents[o.incidentId ?? '']?.pos
+      if (!base) continue
+      want.set(o.id, { pos: [base[0] + 26 + (k++ % 3) * 14, base[1] - 22], cls: 'wo', color: '#cbd5e1', html: `<span class="wo-ico">⚒</span><span class="mk-label">${o.id} · ${o.status}</span>`, sel: { kind: 'wo', id: o.id } })
+    }
+    for (const [id, m] of opsMarkers.current) if (!want.has(id)) { m.remove(); opsMarkers.current.delete(id) }
+    for (const [id, d] of want) {
+      let m = opsMarkers.current.get(id)
+      if (!m) {
+        const el = document.createElement('div')
+        el.setAttribute('role', 'button')
+        el.setAttribute('tabindex', '0')
+        el.addEventListener('click', (e) => { e.stopPropagation(); useSim.getState().select(d.sel) })
+        m = new maplibregl.Marker({ element: el }).setLngLat(toLngLat(d.pos)).addTo(map)
+        opsMarkers.current.set(id, m)
+      }
+      const el = m.getElement()
+      el.style.setProperty('--c', d.color)
+      el.innerHTML = `<div class="opsmk ${d.cls}">${d.html}</div>`
+      el.style.display = useSim.getState().layers.incidents ? '' : 'none'
+    }
+  }
+
   function refresh(map: MLMap) {
     const w = viewWorld()
     const set = (id: string, data: GeoJSON.FeatureCollection) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(data)
@@ -228,6 +265,7 @@ export default function MapView() {
       map.setLayoutProperty(layer.id, 'visibility', l.basemap ? 'visible' : 'none')
     }
     for (const m of markers.current.values()) m.style.display = l.assets ? '' : 'none'
+    for (const m of opsMarkers.current.values()) m.getElement().style.display = l.incidents ? '' : 'none'
   }
 
   return <div ref={el} className="map" aria-label="Interactive map of the simulated demonstration zone" />

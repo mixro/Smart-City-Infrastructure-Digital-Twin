@@ -4,11 +4,13 @@ import { History } from '../engine/history'
 import { historyKeys, valueOf } from '../engine/telemetry'
 import { resetTracker, track } from '../lib/scenarioTracker'
 import { resetVehicles } from '../lib/vehicles'
+import { autoIncidents } from '../lib/autoIncidents'
+import { useOps } from './ops'
 import { SNAPSHOT_EVERY_S, clearSnapshots, recordSnapshot, snapshotAt, snapshotRange, truncateSnapshots } from '../lib/snapshots'
 
 export type View = 'map' | '3d'
-export type Page = 'overview' | 'electrical' | 'water' | 'drainage' | 'transport' | 'environment' | 'simlab' | 'alarms' | 'sources'
-export type LayerId = 'basemap' | 'zones' | 'catchments' | 'flood' | 'roads' | 'vehicles' | 'drainage' | 'water' | 'power' | 'assets' | 'corridor'
+export type Page = 'overview' | 'electrical' | 'water' | 'drainage' | 'transport' | 'environment' | 'simlab' | 'alarms' | 'incidents' | 'sources'
+export type LayerId = 'incidents' | 'basemap' | 'zones' | 'catchments' | 'flood' | 'roads' | 'vehicles' | 'drainage' | 'water' | 'power' | 'assets' | 'corridor'
 
 export const SPEEDS = [1, 10, 60, 300] as const
 
@@ -36,7 +38,7 @@ function freshWorld(): { world: World; history: History } {
   return { world, history }
 }
 
-export type Selection = { kind: 'asset' | 'road' | 'flood'; id: string } | null
+export type Selection = { kind: 'asset' | 'road' | 'flood' | 'incident' | 'wo'; id: string } | null
 
 interface SimState {
   world: World
@@ -94,7 +96,7 @@ export const useSim = create<SimState>((set, get) => ({
   view: 'map',
   page: 'overview',
   selection: null,
-  layers: { basemap: true, zones: false, catchments: false, flood: true, roads: true, vehicles: true, drainage: true, water: true, power: true, assets: true, corridor: true },
+  layers: { incidents: true, basemap: true, zones: false, catchments: false, flood: true, roads: true, vehicles: true, drainage: true, water: true, power: true, assets: true, corridor: true },
   basemap: 'loading',
   focusParam: null,
   reportOpen: false,
@@ -175,7 +177,7 @@ export const useSim = create<SimState>((set, get) => ({
   },
   setTrafficDemand: (v) => { get().world.inputs.trafficDemand = v; set({ tick: get().tick + 1 }) },
   acknowledge: (id) => { const a = get().world.alerts[id]; if (a) a.acknowledged = true; set({ tick: get().tick + 1 }) },
-  reset: () => { resetTracker(); resetVehicles(); const f = freshWorld(); set({ world: f.world, history: f.history, tick: get().tick + 1, selection: null, playbackT: null, playbackPlaying: false }) },
+  reset: () => { resetTracker(); useOps.getState().clearAll(); resetVehicles(); const f = freshWorld(); set({ world: f.world, history: f.history, tick: get().tick + 1, selection: null, playbackT: null, playbackPlaying: false }) },
   bump: () => set({ tick: get().tick + 1 }),
 }))
 
@@ -211,6 +213,7 @@ export function startLoop() {
         }
       }
     }
+    if (s.running) autoIncidents(s.world)
     if (s.playbackT != null && s.playbackPlaying) s.stepPlayback(realDt * s.speed)
     sinceUi += realDt
     if (sinceUi > 0.2) { sinceUi = 0; s.bump() }
