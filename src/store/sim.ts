@@ -9,7 +9,7 @@ import { useOps } from './ops'
 import { SNAPSHOT_EVERY_S, clearSnapshots, recordSnapshot, snapshotAt, snapshotRange, truncateSnapshots } from '../lib/snapshots'
 
 export type View = 'map' | '3d'
-export type Page = 'overview' | 'electrical' | 'water' | 'drainage' | 'transport' | 'environment' | 'simlab' | 'alarms' | 'incidents' | 'sources'
+export type Page = 'overview' | 'electrical' | 'water' | 'drainage' | 'transport' | 'environment' | 'simlab' | 'alarms' | 'incidents' | 'reports' | 'sources'
 export type LayerId = 'incidents' | 'basemap' | 'zones' | 'catchments' | 'flood' | 'roads' | 'vehicles' | 'drainage' | 'water' | 'power' | 'assets' | 'corridor'
 
 export const SPEEDS = [1, 10, 60, 300] as const
