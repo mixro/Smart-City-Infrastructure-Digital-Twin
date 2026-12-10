@@ -10,13 +10,13 @@ import { ASSETS, FEEDERS, FLOOD_CELLS, GRID_X, GRID_Y, REACHES, RESERVOIR, ROADS
 import { dist, pointInPolygon, type XY } from '../engine/geo'
 import { hashRandom } from '../engine/rng'
 import { localHour } from '../engine/model'
-import { useSim } from '../store/sim'
+import { useSim, viewWorld } from '../store/sim'
 import { updateVehicles, vehicles } from '../lib/vehicles'
 import { CONGESTION_COLOR, DEPT_COLOR, fillColor } from '../lib/theme'
 
 const V3 = ([x, y]: XY, h = 0) => new THREE.Vector3(x, h, -y)
 const WATER_EXAG = 12
-const world = () => useSim.getState().world
+const world = () => viewWorld()
 
 function distToPolyline(p: XY, pts: XY[]) {
   let best = Infinity
@@ -107,7 +107,7 @@ function Roads() {
 
 /** Red/white barriers at both ends of scenario-closed roads. */
 function Barriers() {
-  const closures = useSim((st) => Object.keys(st.world.inputs.roadClosures).join())
+  const closures = useSim((st) => (st.tick, Object.keys(viewWorld().inputs.roadClosures).join()))
   useSim((st) => st.tick)
   const ids = closures ? closures.split(',') : []
   return (
@@ -412,10 +412,10 @@ function Vehicles() {
   const MAX = 340
   useFrame((_, dt) => {
     const st = useSim.getState()
-    updateVehicles(st.world, Math.min(0.1, dt), st.running)
+    updateVehicles(viewWorld(), Math.min(0.1, dt), st.running)
     const m = ref.current
     if (!m) return
-    const night = (() => { const h = localHour(st.world.t); return h < 6.3 || h > 18.3 })()
+    const night = (() => { const h = localHour(viewWorld().t); return h < 6.3 || h > 18.3 })()
     vehicles.forEach((v, i) => {
       if (i >= MAX) return
       o.position.set(v.x, 2.2, -v.y)

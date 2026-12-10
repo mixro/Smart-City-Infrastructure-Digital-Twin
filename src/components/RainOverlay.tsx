@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { useSim } from '../store/sim'
+import { useSim, viewWorld } from '../store/sim'
 
 /** Canvas rain streaks over the map, density tied to the modelled rainfall intensity. */
 export default function RainOverlay() {
@@ -18,7 +18,7 @@ export default function RainOverlay() {
       const dt = Math.min(0.05, (now - last) / 1000)
       last = now
       const st = useSim.getState()
-      const i = st.world.rain.intensity
+      const i = viewWorld().rain.intensity
       const target = Math.min(900, Math.round(i * 9))
       while (drops.length < target) drops.push({ x: Math.random() * c.width, y: Math.random() * c.height, l: 8 + Math.random() * 14, v: 900 + Math.random() * 600 })
       if (drops.length > target) drops.length = target

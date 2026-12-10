@@ -5,7 +5,7 @@ import { scenarioIntensity } from '../engine/model'
 
 export default function TopBar() {
   const w = useWorld()
-  const { running, speed, view, setRunning, setSpeed, setView, reset, setPage } = useSim()
+  const { running, speed, view, setRunning, setSpeed, setView, reset, setPage, playbackT } = useSim()
   const rainOn = w.inputs.rain.active && scenarioIntensity(w.inputs.rain, w.t) > 0
   return (
     <header className="topbar">
@@ -29,9 +29,9 @@ export default function TopBar() {
 
       <div className="spacer" />
 
-      <div className="clock" aria-live="off">
+      <div className={`clock ${playbackT != null ? "pb" : ""}`} aria-live="off">
         <div className="clock-t">{fmtClock(w.t)}</div>
-        <div className="clock-d">{fmtDate(w.t)} · EAT · sim time</div>
+        <div className="clock-d">{playbackT != null ? <b className="pb-inline">PLAYBACK · </b> : null}{fmtDate(w.t)} · EAT · sim time</div>
       </div>
 
       <div className="ctrl">

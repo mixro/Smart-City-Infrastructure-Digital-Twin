@@ -7,7 +7,7 @@ import { ASSETS, ROAD_BY_ID } from '../engine/city'
 import { ORIGIN, toLngLat } from '../engine/geo'
 import { activeAlerts } from '../engine/model'
 import { SEVERITY_ORDER } from '../engine/alerts'
-import { useSim, type LayerId } from '../store/sim'
+import { useSim, viewWorld, type LayerId } from '../store/sim'
 import * as G from '../lib/geojson'
 import { updateVehicles } from '../lib/vehicles'
 import { DEPT_COLOR } from '../lib/theme'
@@ -90,7 +90,7 @@ export default function MapView() {
           const st = useSim.getState()
           const dt = Math.min(0.1, (now - lastT) / 1000)
           lastT = now
-          updateVehicles(st.world, dt, st.running)
+          updateVehicles(viewWorld(), dt, st.running)
           if (st.layers.vehicles) (map!.getSource('vehicles') as GeoJSONSource)?.setData(G.vehiclesFC())
           if (now - lastData > 250) { lastData = now; refresh(map!) }
           if (now - lastDash > 70 && st.running) {
@@ -123,7 +123,7 @@ export default function MapView() {
   }, [selection])
 
   function addLayers(map: MLMap) {
-    const w = useSim.getState().world
+    const w = viewWorld()
     map.addSource('zones', { type: 'geojson', data: G.zonesFC(w) })
     map.addSource('catchments', { type: 'geojson', data: G.catchmentsFC })
     map.addSource('flood', { type: 'geojson', data: G.floodFC(w) })
@@ -199,7 +199,7 @@ export default function MapView() {
   }
 
   function refresh(map: MLMap) {
-    const w = useSim.getState().world
+    const w = viewWorld()
     const set = (id: string, data: GeoJSON.FeatureCollection) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(data)
     set('roads', G.roadsFC(w))
     set('drainage', G.drainageFC(w))

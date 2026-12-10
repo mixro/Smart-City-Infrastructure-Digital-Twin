@@ -1,14 +1,20 @@
-import { useMemo, useState } from 'react'
-import { useSim, useWorld } from '../store/sim'
+import { useMemo, useRef, useState } from 'react'
+import { Play, Pause, SkipBack, SkipForward, Radio, History as HistoryIcon } from 'lucide-react'
+import { useSim } from '../store/sim'
+import { snapshotRange } from '../lib/snapshots'
 import { SEVERITY_COLOR } from '../lib/theme'
 import { fmtClock } from '../lib/format'
 
 const SPAN_MS = 6 * 3600_000
 
 export default function Timeline() {
-  const w = useWorld()
+  useSim((s) => s.tick)
+  const w = useSim((s) => s.world) // the timeline always spans the live clock
   const history = useSim((s) => s.history)
   const select = useSim((s) => s.select)
+  const { playbackT, playbackPlaying, startPlayback, setPlaybackPlaying, stepPlayback, exitPlayback, resumeFromPlayback } = useSim()
+  const trackRef = useRef<HTMLDivElement>(null)
+  const range = snapshotRange()
   const [hover, setHover] = useState<number | null>(null)
   const t1 = w.t, t0 = t1 - SPAN_MS
   const rain = history.get('RG-01:intensity')
@@ -24,13 +30,41 @@ export default function Timeline() {
   for (let t = Math.ceil(t0 / 3600_000) * 3600_000; t <= t1; t += 3600_000) hours.push(t)
   const hv = hover != null ? events.find((e) => e.id === hover) : null
   const recent = [...w.events].reverse().slice(0, 4)
+  const onScrub = (e: React.MouseEvent) => {
+    if ((e.target as Element).tagName === 'rect') return
+    const r = trackRef.current!.getBoundingClientRect()
+    const t = t0 + ((e.clientX - r.left) / r.width) * SPAN_MS
+    if (range && t >= range[0] - 60000) startPlayback(t)
+  }
   return (
-    <div className="timeline">
-      <div className="tl-label">Event timeline<small>last 6 h · sim time</small></div>
-      <div className="tl-track">
+    <div className={`timeline ${playbackT != null ? 'is-playback' : ''}`}>
+      <div className="tl-label">
+        {playbackT == null ? (
+          <>
+            <span className="live-tag"><Radio size={12} /> LIVE</span>
+            <small>Click the timeline to replay recorded states</small>
+          </>
+        ) : (
+          <>
+            <span className="pb-tag"><HistoryIcon size={12} /> PLAYBACK {fmtClock(playbackT, false)}</span>
+            <div className="pb-ctrl">
+              <button onClick={() => stepPlayback(-600)} title="Back 10 min" aria-label="Back 10 minutes"><SkipBack size={13} /></button>
+              <button onClick={() => setPlaybackPlaying(!playbackPlaying)} aria-label={playbackPlaying ? 'Pause playback' : 'Play'}>{playbackPlaying ? <Pause size={13} /> : <Play size={13} />}</button>
+              <button onClick={() => stepPlayback(600)} title="Forward 10 min" aria-label="Forward 10 minutes"><SkipForward size={13} /></button>
+            </div>
+            <div className="pb-ctrl wide">
+              <button onClick={exitPlayback}>Live</button>
+              <button onClick={resumeFromPlayback} title="Rewind the live simulation to this moment and continue from here">Resume here</button>
+            </div>
+          </>
+        )}
+      </div>
+      <div className="tl-track" ref={trackRef} onClick={onScrub} style={{ cursor: 'crosshair' }}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="tl-svg" role="img" aria-label="Rainfall and event timeline">
           {hours.map((t) => <line key={t} x1={x(t)} x2={x(t)} y1={0} y2={H} stroke="#1e293b" />)}
           {area && <polygon points={area} fill="#38bdf833" stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+          {range && <rect x={0} y={0} width={Math.max(0, x(range[0]))} height={H} fill="#00000066" />}
+          {playbackT != null && <line x1={x(playbackT)} x2={x(playbackT)} y1={0} y2={H} stroke="#fbbf24" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
           {events.map((e) => (
             <rect key={e.id} x={x(e.t) - 1.5} y={6} width={3} height={H - 12} rx={1} fill={SEVERITY_COLOR[e.severity]} opacity={hover === e.id ? 1 : 0.8}
               onMouseEnter={() => setHover(e.id)} onMouseLeave={() => setHover(null)} onClick={() => e.assetId && select({ kind: e.assetId.startsWith('FC-') ? 'flood' : /^[HV]\d/.test(e.assetId) ? 'road' : 'asset', id: e.assetId })} style={{ cursor: 'pointer' }} />
