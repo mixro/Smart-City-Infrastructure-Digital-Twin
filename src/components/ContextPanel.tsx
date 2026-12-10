@@ -1,0 +1,21 @@
+import { useSim } from '../store/sim'
+import Overview from './Overview'
+import DeptPage from './DeptPage'
+import SimLab from './SimLab'
+import Alarms from './Alarms'
+import Sources from './Sources'
+import AssetPanel from './AssetPanel'
+import type { Dept } from '../engine/city'
+
+export default function ContextPanel() {
+  const page = useSim((s) => s.page)
+  const selection = useSim((s) => s.selection)
+  let body
+  if (selection) body = <AssetPanel key={selection.id} sel={selection} />
+  else if (page === 'overview') body = <Overview />
+  else if (page === 'simlab') body = <SimLab />
+  else if (page === 'alarms') body = <Alarms />
+  else if (page === 'sources') body = <Sources />
+  else body = <DeptPage dept={page as Dept} />
+  return <aside className="context" key={selection ? 'sel' : page}>{body}</aside>
+}

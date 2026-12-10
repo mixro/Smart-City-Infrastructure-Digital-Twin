@@ -1,0 +1,44 @@
+import { useState } from 'react'
+import { Layers, ChevronDown } from 'lucide-react'
+import { useSim, type LayerId } from '../store/sim'
+import { CONGESTION_COLOR } from '../lib/theme'
+
+const ROWS: { id: LayerId; label: string; swatch: string }[] = [
+  { id: 'roads', label: 'Roads · modelled congestion', swatch: 'linear-gradient(90deg,#22c55e,#eab308,#ef4444)' },
+  { id: 'vehicles', label: 'Vehicle flow (illustrative)', swatch: '#e2e8f0' },
+  { id: 'corridor', label: 'Cross-town route', swatch: '#f8fafc' },
+  { id: 'power', label: '11 kV feeders', swatch: '#f5b942' },
+  { id: 'water', label: 'Water mains', swatch: '#38bdf8' },
+  { id: 'drainage', label: 'Stormwater channels', swatch: '#2dd4bf' },
+  { id: 'flood', label: 'Flood-prone cells', swatch: '#3b82f6' },
+  { id: 'zones', label: 'Water service zones', swatch: '#0ea5e9' },
+  { id: 'catchments', label: 'Drainage catchments', swatch: '#14b8a6' },
+  { id: 'assets', label: 'Asset markers', swatch: '#cbd5e1' },
+  { id: 'basemap', label: 'Basemap (OpenStreetMap)', swatch: '#334155' },
+]
+
+export default function LayerPanel() {
+  const layers = useSim((s) => s.layers)
+  const toggle = useSim((s) => s.toggleLayer)
+  const [open, setOpen] = useState(true)
+  return (
+    <div className={`layer-panel ${open ? 'open' : ''}`}>
+      <button className="lp-h" onClick={() => setOpen(!open)} aria-expanded={open}><Layers size={14} /> Layers <ChevronDown size={14} className="chev" /></button>
+      {open && (
+        <div className="lp-body">
+          {ROWS.map((r) => (
+            <label key={r.id} className="lp-row">
+              <input type="checkbox" checked={layers[r.id]} onChange={() => toggle(r.id)} />
+              <i style={{ background: r.swatch }} />
+              {r.label}
+            </label>
+          ))}
+          <div className="lp-legend">
+            {(['free', 'moderate', 'heavy', 'severe', 'closed'] as const).map((k) => <span key={k}><i style={{ background: CONGESTION_COLOR[k] }} />{k}</span>)}
+          </div>
+          <p className="lp-note">All network geometry is <b>schematic sample data</b>. It does not follow real streets, cables, pipes or drains.</p>
+        </div>
+      )}
+    </div>
+  )
+}

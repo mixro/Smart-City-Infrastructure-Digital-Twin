@@ -1,0 +1,47 @@
+import { Suspense, lazy, useEffect } from 'react'
+import TopBar from './components/TopBar'
+import SideNav from './components/SideNav'
+import ContextPanel from './components/ContextPanel'
+import StatusStrip from './components/StatusStrip'
+import Timeline from './components/Timeline'
+import LayerPanel from './components/LayerPanel'
+import RainOverlay from './components/RainOverlay'
+import ReportModal from './components/ReportModal'
+import { startLoop, useSim } from './store/sim'
+
+const MapView = lazy(() => import('./components/MapView'))
+const Twin3D = lazy(() => import('./components/Twin3D'))
+
+export default function App() {
+  const view = useSim((s) => s.view)
+  const reportOpen = useSim((s) => s.reportOpen)
+  useEffect(() => {
+    startLoop()
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+      const s = useSim.getState()
+      if (e.key === ' ') { e.preventDefault(); s.setRunning(!s.running) }
+      if (e.key === 'Escape') { s.select(null); s.setReportOpen(false) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  return (
+    <div className="app">
+      <TopBar />
+      <SideNav />
+      <main className="workspace">
+        <Suspense fallback={<div className="loading">Loading {view === 'map' ? 'map' : '3D twin'}…</div>}>
+          {view === 'map' ? <MapView /> : <Twin3D />}
+        </Suspense>
+        {view === 'map' && <RainOverlay />}
+        {view === 'map' && <LayerPanel />}
+        <div className="watermark">SIMULATED · DEMONSTRATION DATA</div>
+      </main>
+      <ContextPanel />
+      <Timeline />
+      <StatusStrip />
+      {reportOpen && <ReportModal />}
+    </div>
+  )
+}

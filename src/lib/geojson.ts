@@ -1,0 +1,78 @@
+import type { FeatureCollection } from 'geojson'
+import { CATCHMENTS, FEEDERS, FLOOD_CELLS, REACHES, ROADS, ROAD_BY_ID, WATER_MAINS, WATER_ZONES } from '../engine/city'
+import { toLngLat, type XY } from '../engine/geo'
+import type { World } from '../engine/model'
+import { CONGESTION_COLOR, fillColor } from './theme'
+import { vehicles } from './vehicles'
+
+const line = (pts: XY[]) => ({ type: 'LineString' as const, coordinates: pts.map(toLngLat) })
+const poly = (pts: XY[]) => ({ type: 'Polygon' as const, coordinates: [[...pts, pts[0]].map(toLngLat)] })
+
+export function roadsFC(w: World): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: ROADS.map((s) => {
+      const st = w.segs[s.id]
+      return { type: 'Feature', id: s.id, properties: { id: s.id, name: s.name, cls: s.cls, color: CONGESTION_COLOR[st.level], level: st.level, speed: Math.round(st.speed), width: s.cls === 'arterial' ? 6 : s.cls === 'collector' ? 4 : 2.5 }, geometry: line(s.pts) }
+    }),
+  }
+}
+
+export function corridorFC(w: World): FeatureCollection {
+  const mk = (ids: string[], kind: string) => ids.map((id) => ({ type: 'Feature' as const, properties: { kind }, geometry: line(ROAD_BY_ID.get(id)!.pts) }))
+  const diverted = w.corridor.path.join() !== w.corridor.basePath.join()
+  return { type: 'FeatureCollection', features: [...(diverted ? mk(w.corridor.basePath, 'base') : []), ...mk(w.corridor.path, 'now')] }
+}
+
+export function drainageFC(w: World): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: REACHES.map((r) => ({ type: 'Feature', properties: { id: r.id, color: fillColor(w.reaches[r.id].fill / 100), width: r.id === 'D2' ? 4 : 6 }, geometry: line(r.pts) })),
+  }
+}
+
+export function floodFC(w: World): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: FLOOD_CELLS.map((f) => ({ type: 'Feature', properties: { id: f.id, depth: w.flood[f.id].depth }, geometry: poly(f.poly) })),
+  }
+}
+
+export function zonesFC(w: World): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: WATER_ZONES.map((z) => {
+      const p = w.zones[z.id].pressure
+      return { type: 'Feature', properties: { id: z.id, color: p < 150 ? '#ef4444' : p < 200 ? '#f59e0b' : '#38bdf8', low: p < 150 ? 1 : 0 }, geometry: poly(z.poly) }
+    }),
+  }
+}
+
+export const catchmentsFC: FeatureCollection = {
+  type: 'FeatureCollection',
+  features: CATCHMENTS.map((c) => ({ type: 'Feature', properties: { id: c.id }, geometry: poly(c.poly) })),
+}
+
+export function waterFC(w: World): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: WATER_MAINS.map((m) => {
+      const flowing = m.id === 'WM-01' ? w.ps01.running : m.id === 'WM-05' ? w.ps02.running : true
+      return { type: 'Feature', properties: { id: m.id, flowing: flowing ? 1 : 0, width: m.diameterMm / 110 }, geometry: line(m.pts) }
+    }),
+  }
+}
+
+export function powerFC(w: World): FeatureCollection {
+  const feats: FeatureCollection['features'] = []
+  for (const f of FEEDERS) for (const l of f.lines) if (l.length > 1 && (l[0][0] !== l[1][0] || l[0][1] !== l[1][1]))
+    feats.push({ type: 'Feature', properties: { id: f.id, on: w.feeders[f.id].energized ? 1 : 0, color: f.color }, geometry: line(l) })
+  return { type: 'FeatureCollection', features: feats }
+}
+
+export function vehiclesFC(): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: vehicles.map((v) => ({ type: 'Feature', properties: { k: v.kind }, geometry: { type: 'Point', coordinates: toLngLat([v.x, v.y]) } })),
+  }
+}

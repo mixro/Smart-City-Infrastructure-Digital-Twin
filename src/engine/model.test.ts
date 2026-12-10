@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest'
+import { evaluateRule, RULE_BY_ID } from './alerts'
+import { advance, createWorld, scenarioIntensity, defaultInputs, activeAlerts } from './model'
+import { readingsFor } from './telemetry'
+import { ASSETS, ROADS } from './city'
+import { History } from './history'
+import { fromLngLat, toLngLat } from './geo'
+
+// 2026-12-10 06:00 EAT
+const START = Date.UTC(2026, 11, 10, 3, 0, 0)
+
+describe('alert hysteresis', () => {
+  const rule = RULE_BY_ID.get('tx-load-high')! // raise 95, clear 88
+  it('raises at threshold and clears only below the clear level', () => {
+    expect(evaluateRule(rule, 94, false)).toBe(false)
+    expect(evaluateRule(rule, 95, false)).toBe(true)
+    expect(evaluateRule(rule, 90, true)).toBe(true)
+    expect(evaluateRule(rule, 87, true)).toBe(false)
+  })
+  it('below-direction rules mirror', () => {
+    const p = RULE_BY_ID.get('zone-pressure-low')! // raise 150, clear 180
+    expect(evaluateRule(p, 149, false)).toBe(true)
+    expect(evaluateRule(p, 170, true)).toBe(true)
+    expect(evaluateRule(p, 181, true)).toBe(false)
+  })
+  it('ignores non-finite values', () => {
+    expect(evaluateRule(rule, NaN, true)).toBe(true)
+  })
+})
+
+describe('geo transform', () => {
+  it('round-trips local metres ↔ lng/lat', () => {
+    const [x, y] = fromLngLat(toLngLat([1234, -567]))
+    expect(x).toBeCloseTo(1234, 6)
+    expect(y).toBeCloseTo(-567, 6)
+  })
+})
+
+describe('rain hyetograph', () => {
+  it('triangular profile peaks at 40 % of duration and is zero outside', () => {
+    const r = { ...defaultInputs().rain, active: true, startedAt: 0, peakIntensity: 60, durationMin: 100 }
+    expect(scenarioIntensity(r, 40 * 60000)).toBeCloseTo(60, 9)
+    expect(scenarioIntensity(r, 20 * 60000)).toBeCloseTo(30, 9)
+    expect(scenarioIntensity(r, 101 * 60000)).toBe(0)
+    expect(scenarioIntensity({ ...r, active: false }, 40 * 60000)).toBe(0)
+  })
+})
+
+describe('simulation engine', () => {
+  it('is deterministic for the same seed, start time and inputs', () => {
+    const a = createWorld(START, 7), b = createWorld(START, 7)
+    advance(a, 3600); advance(b, 3600)
+    expect(a.tx['TX-03'].S).toBe(b.tx['TX-03'].S)
+    expect(a.reservoir.volume).toBe(b.reservoir.volume)
+    expect(a.segs['H2_3'].flow).toBe(b.segs['H2_3'].flow)
+  })
+
+  it('dry baseline: no flooding, all transformers energized, pressures within range', () => {
+    const w = createWorld(START)
+    advance(w, 6 * 3600)
+    for (const f of Object.values(w.flood)) expect(f.depth).toBe(0)
+    for (const t of Object.values(w.tx)) expect(t.energized).toBe(true)
+    for (const z of Object.values(w.zones)) { expect(z.pressure).toBeGreaterThan(180); expect(z.pressure).toBeLessThan(600) }
+    expect(w.reservoir.levelPct).toBeGreaterThan(15)
+    expect(w.corridor.nowMin).toBeGreaterThan(0)
+  })
+
+  it('heavy rainfall cascades: drainage → flooding → road closure → transformer isolation → zone B pressure', () => {
+    const w = createWorld(START)
+    advance(w, 1800)
+    w.inputs.rain = { ...w.inputs.rain, active: true, startedAt: w.t, peakIntensity: 75, durationMin: 90, profile: 'triangular', blockagePct: 20 }
+    let maxDepth = 0, roadClosed = false, txOff = false, lowPressure = false, slower = false
+    for (let i = 0; i < 180; i++) {
+      advance(w, 60)
+      maxDepth = Math.max(maxDepth, w.flood['FC-2'].depth)
+      roadClosed ||= ROADS.some((s) => w.segs[s.id].level === 'closed')
+      txOff ||= !w.tx['TX-04'].energized
+      lowPressure ||= w.zones['WZ-B'].pressure < 150
+      slower ||= w.corridor.nowMin > w.corridor.baseMin * 1.1
+    }
+    expect(maxDepth).toBeGreaterThan(0.3)
+    expect(roadClosed).toBe(true)
+    expect(txOff).toBe(true)
+    expect(lowPressure).toBe(true)
+    expect(slower).toBe(true)
+    expect(w.events.some((e) => e.text.includes('TX-04'))).toBe(true)
+  })
+
+  it('moderate rain (25 mm/h) does not flood', () => {
+    const w = createWorld(START)
+    w.inputs.rain = { ...w.inputs.rain, active: true, startedAt: w.t, peakIntensity: 25, durationMin: 60, profile: 'block', blockagePct: 0 }
+    advance(w, 3 * 3600)
+    expect(w.flood['FC-2'].peak).toBe(0)
+  })
+
+  it('feeder trip de-energizes its transformers and raises critical alerts', () => {
+    const w = createWorld(START)
+    advance(w, 600)
+    w.inputs.feederTrip.F2 = true
+    advance(w, 120)
+    expect(w.tx['TX-04'].energized).toBe(false)
+    expect(w.tx['TX-05'].S).toBe(0)
+    expect(w.ps02.status).toBe('no supply')
+    expect(activeAlerts(w).some((a) => a.severity === 'critical' && a.assetId === 'TX-05')).toBe(true)
+  })
+
+  it('every asset exposes readings labelled simulated or calculated, with units and model version', () => {
+    const w = createWorld(START)
+    advance(w, 120)
+    for (const a of ASSETS) {
+      const rs = readingsFor(w, a.id)
+      expect(rs.length, a.id).toBeGreaterThan(0)
+      for (const r of rs) {
+        expect(['simulated', 'calculated']).toContain(r.mode)
+        expect(r.model).toMatch(/sim-core/)
+      }
+    }
+  })
+
+  it('stale rain gauge data is flagged after the freshness threshold', () => {
+    const w = createWorld(START)
+    w.gauges['RG-02'].outageUntil = w.t + 30 * 60000
+    advance(w, 4 * 60)
+    expect(w.gauges['RG-02'].stale).toBe(false)
+    advance(w, 3 * 60)
+    expect(w.gauges['RG-02'].stale).toBe(true)
+    expect(readingsFor(w, 'RG-02')[0].quality).toBe('stale')
+  })
+})
+
+describe('history ring buffer', () => {
+  it('keeps the most recent samples in order', () => {
+    const h = new History(['k'], 3)
+    for (let i = 1; i <= 5; i++) h.push(i, () => i * 10)
+    expect(h.get('k')).toEqual([[3, 30], [4, 40], [5, 50]])
+  })
+})

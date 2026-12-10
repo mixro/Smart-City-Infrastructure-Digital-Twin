@@ -1,0 +1,157 @@
+import { create } from 'zustand'
+import { advance, createWorld, pushEvent, type World, type RainScenario } from '../engine/model'
+import { History } from '../engine/history'
+import { historyKeys, valueOf } from '../engine/telemetry'
+import { resetTracker, track } from '../lib/scenarioTracker'
+import { resetVehicles } from '../lib/vehicles'
+
+export type View = 'map' | '3d'
+export type Page = 'overview' | 'electrical' | 'water' | 'drainage' | 'transport' | 'environment' | 'simlab' | 'alarms' | 'sources'
+export type LayerId = 'basemap' | 'zones' | 'catchments' | 'flood' | 'roads' | 'vehicles' | 'drainage' | 'water' | 'power' | 'assets' | 'corridor'
+
+export const SPEEDS = [1, 10, 60, 300] as const
+
+/** Demo start: today 07:00 East Africa Time, with history warmed up from 04:00. */
+function demoStart(): number {
+  const now = new Date(Date.now() + 3 * 3600_000)
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 4, 0, 0) // 07:00 EAT
+}
+const WARMUP_S = 3 * 3600
+const SAMPLE_EVERY_S = 60
+
+function freshWorld(): { world: World; history: History } {
+  const start = demoStart() - WARMUP_S * 1000
+  const world = createWorld(start)
+  const history = new History(historyKeys(), 720)
+  advance(world, 600) // settle state before recording history
+  for (let s = 0; s < WARMUP_S; s += SAMPLE_EVERY_S) {
+    advance(world, SAMPLE_EVERY_S)
+    history.push(world.t, (k) => valueOf(world, k))
+  }
+  world.events = []
+  pushEvent(world, 'info', 'system', 'Simulation started: all values are simulated demonstration data')
+  return { world, history }
+}
+
+export type Selection = { kind: 'asset' | 'road' | 'flood'; id: string } | null
+
+interface SimState {
+  world: World
+  history: History
+  tick: number
+  running: boolean
+  speed: number
+  view: View
+  page: Page
+  selection: Selection
+  layers: Record<LayerId, boolean>
+  basemap: 'loading' | 'ok' | 'fallback'
+  focusParam: string | null
+  reportOpen: boolean
+  setRunning: (r: boolean) => void
+  setSpeed: (s: number) => void
+  setView: (v: View) => void
+  setPage: (p: Page) => void
+  select: (s: Selection) => void
+  toggleLayer: (l: LayerId) => void
+  setBasemap: (b: SimState['basemap']) => void
+  setFocusParam: (p: string | null) => void
+  setReportOpen: (o: boolean) => void
+  startRain: (p: Omit<RainScenario, 'active' | 'startedAt'>) => void
+  stopRain: () => void
+  setFeederTrip: (id: string, v: boolean) => void
+  setPumpFault: (id: string, v: boolean) => void
+  setTrafficDemand: (v: number) => void
+  acknowledge: (alertId: string) => void
+  reset: () => void
+  bump: () => void
+}
+
+const initial = freshWorld()
+
+export const useSim = create<SimState>((set, get) => ({
+  world: initial.world,
+  history: initial.history,
+  tick: 0,
+  running: true,
+  speed: 60,
+  view: 'map',
+  page: 'overview',
+  selection: null,
+  layers: { basemap: true, zones: false, catchments: false, flood: true, roads: true, vehicles: true, drainage: true, water: true, power: true, assets: true, corridor: true },
+  basemap: 'loading',
+  focusParam: null,
+  reportOpen: false,
+  setRunning: (running) => set({ running }),
+  setSpeed: (speed) => set({ speed }),
+  setView: (view) => set({ view }),
+  setPage: (page) => set({ page, selection: null }),
+  select: (selection) => set({ selection, focusParam: null }),
+  toggleLayer: (l) => set({ layers: { ...get().layers, [l]: !get().layers[l] } }),
+  setBasemap: (basemap) => set({ basemap }),
+  setFocusParam: (focusParam) => set({ focusParam }),
+  setReportOpen: (reportOpen) => set({ reportOpen }),
+  startRain: (p) => {
+    const w = get().world
+    w.inputs.rain = { ...p, active: true, startedAt: w.t }
+    for (const f of Object.values(w.flood)) f.peak = 0
+    pushEvent(w, 'medium', 'drainage', `Heavy rainfall scenario started: peak ${p.peakIntensity} mm/h, ${p.durationMin} min, ${p.profile}, blockage ${p.blockagePct}%`)
+    set({ tick: get().tick + 1, running: true })
+  },
+  stopRain: () => {
+    const w = get().world
+    w.inputs.rain = { ...w.inputs.rain, active: false }
+    pushEvent(w, 'info', 'drainage', 'Rainfall scenario stopped by user')
+    set({ tick: get().tick + 1 })
+  },
+  setFeederTrip: (id, v) => { get().world.inputs.feederTrip[id] = v; set({ tick: get().tick + 1 }) },
+  setPumpFault: (id, v) => {
+    const w = get().world
+    w.inputs.pumpFault[id] = v
+    pushEvent(w, v ? 'high' : 'info', 'water', v ? `${id} simulated pump fault injected` : `${id} fault cleared (scenario)`, id)
+    set({ tick: get().tick + 1 })
+  },
+  setTrafficDemand: (v) => { get().world.inputs.trafficDemand = v; set({ tick: get().tick + 1 }) },
+  acknowledge: (id) => { const a = get().world.alerts[id]; if (a) a.acknowledged = true; set({ tick: get().tick + 1 }) },
+  reset: () => { resetTracker(); resetVehicles(); const f = freshWorld(); set({ world: f.world, history: f.history, tick: get().tick + 1, selection: null }) },
+  bump: () => set({ tick: get().tick + 1 }),
+}))
+
+/** Drives the shared simulation clock. Runs outside React rendering; UI refreshes at ~5 Hz. */
+let started = false
+export function startLoop() {
+  if (started) return
+  started = true
+  let last = performance.now()
+  let sinceUi = 0
+  let sampleAcc = 0
+  const frame = (now: number) => {
+    const realDt = Math.min(0.25, (now - last) / 1000)
+    last = now
+    const s = useSim.getState()
+    if (s.running) {
+      const simDt = realDt * s.speed
+      const w = s.world
+      // advance in sample-sized chunks so history is sampled at exact minute boundaries
+      let rem = simDt
+      while (rem > 0) {
+        const chunk = Math.min(rem, SAMPLE_EVERY_S - sampleAcc)
+        advance(w, chunk, 10)
+        track(w, chunk)
+        sampleAcc += chunk
+        rem -= chunk
+        if (sampleAcc >= SAMPLE_EVERY_S - 1e-6) { sampleAcc = 0; s.history.push(w.t, (k) => valueOf(w, k)) }
+      }
+    }
+    sinceUi += realDt
+    if (sinceUi > 0.2) { sinceUi = 0; s.bump() }
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+}
+
+/** Subscribe a component to the UI tick and return the world. */
+export function useWorld(): World {
+  useSim((s) => s.tick)
+  return useSim.getState().world
+}
