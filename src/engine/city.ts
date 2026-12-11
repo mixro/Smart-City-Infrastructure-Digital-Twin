@@ -6,8 +6,10 @@
  * network follows the real streets (OpenStreetMap data); cables, pipes and drains are schematic.
  */
 import { hashRandom } from './rng'
-import { type XY, dist, pointAlong, pointInPolygon, polygonArea, polylineLength, rect } from './geo'
+import { type XY, dist, pointAlong, pointInPolygon, polygonArea, polylineLength } from './geo'
 import roadData from '../data/roads.json'
+import utilData from '../data/utilities.json'
+import { shortestPath } from './engineering'
 
 export type Dept = 'transport' | 'electrical' | 'water' | 'drainage' | 'environment' | 'waste' | 'buildings'
 export type DataMode = 'verified' | 'calculated' | 'simulated' | 'live' | 'unknown'
@@ -103,7 +105,53 @@ export function distToPolyline(p: XY, pts: XY[]): number {
   return best
 }
 
+// ---------------- Mapped context (real geometry from OpenStreetMap via Overture Maps) ----------------
+interface UtilData {
+  reaches: Record<string, XY[]>
+  river: { name: string; pts: XY[] }[]
+  ponds: { name: string; poly: XY[] }[]
+  drains: XY[][]
+  floodCells: Record<string, { poly: XY[]; center: XY; reach: string }>
+  catchments: Record<string, XY[]>
+  waterZones: Record<string, XY[]>
+  substation: { pos: XY; poly: XY[]; hv: XY[] }
+  osmSignals: XY[]
+  waterTowers: XY[]
+  facilities: Record<string, { name: string; pos: XY; l: number; w: number; angle: number; footprintM2: number }>
+}
+export const UTIL = utilData as unknown as UtilData
+/** Rivers, ponds and minor drains as mapped (context layers, not modelled). */
+export const RIVERS = UTIL.river
+export const PONDS = UTIL.ponds
+export const MINOR_DRAINS = UTIL.drains
+export const SUBSTATION_POLY = UTIL.substation.poly
+/** High-voltage line into the substation, through the mapped tower positions. */
+export const HV_LINE: XY[] = UTIL.substation.hv
+
+/**
+ * Route between two points along the real street network (utilities are usually laid in the road
+ * reserve). Returns a polyline from a to b.
+ */
+export function streetRoute(a: XY, b: XY): XY[] {
+  const na = nearestNode(a, 1), nb = nearestNode(b, 1)
+  const path = shortestPath(STREET_EDGES, na, nb, (id) => ROAD_BY_ID.get(id)!.length * (HW_RANK[ROAD_BY_ID.get(id)!.hw] >= 3 ? 0.8 : 1))
+  const out: XY[] = [a]
+  let node = na
+  out.push(nodePos(na))
+  for (const id of path.edges) {
+    const s = ROAD_BY_ID.get(id)!
+    const pts = s.a === node ? s.pts : [...s.pts].reverse()
+    out.push(...pts.slice(1))
+    node = s.a === node ? s.b : s.a
+  }
+  out.push(b)
+  return out
+}
+const STREET_EDGES = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b }))
+
 // ---------------- Drainage ----------------
+// Channel centrelines are the real stream mapped through Mchikichini, Kariakoo west and Jangwani,
+// flowing north towards the Msimbazi River. Capacities, depths and catchment runoff are sample values.
 export interface Reach {
   id: string
   name: string
@@ -117,87 +165,127 @@ export interface Reach {
 export interface Catchment { id: string; name: string; poly: XY[]; areaHa: number; runoffC: number }
 export interface FloodCell { id: string; name: string; poly: XY[]; storageArea: number; center: XY }
 
-function blob(center: XY, r: number, seed: number, n = 28): XY[] {
-  const pts: XY[] = []
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2
-    const k = 0.78 + 0.32 * hashRandom(i, seed) + 0.12 * Math.sin(a * 3 + seed)
-    pts.push([center[0] + Math.cos(a) * r * k * 1.25, center[1] + Math.sin(a) * r * k * 0.85])
-  }
-  return pts
+const mkCatch = (id: string, name: string, C: number): Catchment => {
+  const poly = UTIL.catchments[id]
+  // modelled contributing area: the land nearest each reach, within ~0.5 km of it
+  return { id, name, poly, areaHa: polygonArea(poly) / 10000, runoffC: C }
 }
 
-const mkCatch = (id: string, name: string, poly: XY[], C: number): Catchment => ({
-  id, name, poly, areaHa: polygonArea(poly) / 10000, runoffC: C,
-})
-
 export const CATCHMENTS: Catchment[] = [
-  mkCatch('C1', 'Upper catchment (NW)', rect(-1150, 350, -150, 1050), 0.7),
-  mkCatch('C2', 'Central catchment', rect(-750, -350, 150, 350), 0.85),
-  mkCatch('C3', 'Eastern tributary catchment', rect(150, -350, 1200, 350), 0.75),
-  mkCatch('C4', 'Lower catchment (S)', rect(-550, -1050, 650, -350), 0.65),
+  mkCatch('C1', 'Mchikichini catchment (upper stream)', 0.7),
+  mkCatch('C2', 'Kariakoo west catchment (middle stream)', 0.85),
+  mkCatch('C3', 'Ilala west catchment (tributary)', 0.75),
+  mkCatch('C4', 'Jangwani–Upanga catchment (lower stream)', 0.65),
 ]
 
+const fc = (id: string, name: string, storageArea: number): FloodCell => ({ id, name, poly: UTIL.floodCells[id].poly, center: UTIL.floodCells[id].center, storageArea })
 export const FLOOD_CELLS: FloodCell[] = [
-  { id: 'FC-1', name: 'Low-lying area FC-1 (north)', center: [-470, 520], poly: blob([-470, 520], 150, 3), storageArea: 8000 },
-  { id: 'FC-2', name: 'Low-lying area FC-2 (central)', center: [-200, -20], poly: blob([-200, -20], 200, 7), storageArea: 9000 },
-  { id: 'FC-3', name: 'Low-lying area FC-3 (south)', center: [80, -640], poly: blob([80, -640], 170, 11), storageArea: 9000 },
+  fc('FC-1', 'Low-lying stretch FC-1 (Mchikichini)', 8000),
+  fc('FC-2', 'Low-lying stretch FC-2 (Jangwani)', 9000),
+  fc('FC-3', 'Low-lying stretch FC-3 (Kariakoo west)', 9000),
 ]
 
+const R = UTIL.reaches
 export const REACHES: Reach[] = [
-  { id: 'D1-N', name: 'Main channel D1 · upper reach', pts: [[-650, 1050], [-600, 820], [-470, 520], [-420, 420]], catchment: 'C1', downstream: 'D1-M', capacity: 6.5, fullDepth: 2.2, floodCell: 'FC-1' },
-  { id: 'D2', name: 'Tributary channel D2', pts: [[1150, -60], [800, -40], [500, -120], [150, -130], [-160, -60]], catchment: 'C3', downstream: 'D1-M', capacity: 11, fullDepth: 1.8, floodCell: null },
-  { id: 'D1-M', name: 'Main channel D1 · middle reach', pts: [[-420, 420], [-300, 150], [-200, -20], [-60, -300]], catchment: 'C2', downstream: 'D1-S', capacity: 19, fullDepth: 2.8, floodCell: 'FC-2' },
-  { id: 'D1-S', name: 'Main channel D1 · lower reach', pts: [[-60, -300], [60, -560], [80, -640], [180, -820], [260, -1080]], catchment: 'C4', downstream: null, capacity: 25, fullDepth: 3.2, floodCell: 'FC-3' },
+  { id: 'D1-N', name: 'Stream channel D1 · upper reach (Mchikichini)', pts: R['D1-N'], catchment: 'C1', downstream: 'D1-M', capacity: 6.5, fullDepth: 2.2, floodCell: 'FC-1' },
+  { id: 'D2', name: 'Tributary channel D2 (Ilala west)', pts: R['D2'], catchment: 'C3', downstream: 'D1-M', capacity: 11, fullDepth: 1.8, floodCell: null },
+  { id: 'D1-M', name: 'Stream channel D1 · middle reach (Kariakoo west)', pts: R['D1-M'], catchment: 'C2', downstream: 'D1-S', capacity: 16, fullDepth: 2.8, floodCell: 'FC-3' },
+  { id: 'D1-S', name: 'Stream channel D1 · lower reach (Jangwani, to Msimbazi)', pts: R['D1-S'], catchment: 'C4', downstream: null, capacity: 18, fullDepth: 3.2, floodCell: 'FC-2' },
 ]
 
 // ---------------- Electrical ----------------
+// SS-01 sits on the substation mapped in OpenStreetMap, fed by the mapped high-voltage tower line.
+// Its ratings, the 11 kV feeders and the transformers are sample data; feeder cables follow the streets.
 export interface Feeder { id: string; name: string; color: string; lines: XY[][]; transformers: string[] }
 export interface TransformerDef { id: string; feeder: string; pos: XY; ratedKVA: number; profile: 'residential' | 'commercial'; baseLoadPU: number; lights: number }
 
-export const SUBSTATION_POS: XY = [650, 480]
+export const SUBSTATION_POS: XY = UTIL.substation.pos
+
+/** Transformer on the street nearest p (kiosk set back 8 m from the node). */
+const onStreet = (p: XY): XY => { const n = nodePos(nearestNode(p, 1)); return [n[0] + 8, n[1] + 8] }
+/** Street node inside a flood cell, nearest its centre (kiosk set back 5 m). */
+const inCell = (id: string): XY => {
+  const c = UTIL.floodCells[id]
+  let best: XY = c.center, bd = Infinity
+  for (const q of NODE_POS.values()) if (pointInPolygon(q, c.poly)) { const d = dist(q, c.center); if (d < bd) { bd = d; best = q } }
+  return [best[0] + 5, best[1] + 5]
+}
 
 export const TRANSFORMERS: TransformerDef[] = [
-  { id: 'TX-01', feeder: 'F1', pos: [-1030, 760], ratedKVA: 630, profile: 'residential', baseLoadPU: 0.32, lights: 40 },
-  { id: 'TX-02', feeder: 'F1', pos: [-500, 640], ratedKVA: 500, profile: 'residential', baseLoadPU: 0.72, lights: 55 },
-  { id: 'TX-03', feeder: 'F1', pos: [150, 640], ratedKVA: 1000, profile: 'commercial', baseLoadPU: 0.78, lights: 60 },
-  { id: 'TX-04', feeder: 'F2', pos: [-185, -110], ratedKVA: 630, profile: 'commercial', baseLoadPU: 0.5, lights: 45 },
-  { id: 'TX-05', feeder: 'F2', pos: [260, 30], ratedKVA: 1000, profile: 'commercial', baseLoadPU: 0.82, lights: 70 },
-  { id: 'TX-06', feeder: 'F2', pos: [-760, -320], ratedKVA: 500, profile: 'residential', baseLoadPU: 0.8, lights: 50 },
-  { id: 'TX-07', feeder: 'F3', pos: [1010, 100], ratedKVA: 630, profile: 'residential', baseLoadPU: 0.74, lights: 50 },
-  { id: 'TX-08', feeder: 'F3', pos: [650, -510], ratedKVA: 500, profile: 'residential', baseLoadPU: 0.86, lights: 45 },
-  { id: 'TX-09', feeder: 'F3', pos: [300, -760], ratedKVA: 630, profile: 'residential', baseLoadPU: 0.7, lights: 40 },
+  { id: 'TX-01', feeder: 'F1', pos: onStreet([-1120, 760]), ratedKVA: 630, profile: 'residential', baseLoadPU: 0.32, lights: 40 },
+  { id: 'TX-02', feeder: 'F1', pos: onStreet([-900, 280]), ratedKVA: 500, profile: 'residential', baseLoadPU: 0.72, lights: 55 },
+  { id: 'TX-03', feeder: 'F1', pos: onStreet([-380, 420]), ratedKVA: 1000, profile: 'commercial', baseLoadPU: 0.78, lights: 60 },
+  { id: 'TX-04', feeder: 'F2', pos: inCell('FC-2'), ratedKVA: 630, profile: 'commercial', baseLoadPU: 0.5, lights: 45 },
+  { id: 'TX-05', feeder: 'F2', pos: onStreet([120, 620]), ratedKVA: 1000, profile: 'commercial', baseLoadPU: 0.82, lights: 70 },
+  { id: 'TX-06', feeder: 'F2', pos: onStreet([-700, -330]), ratedKVA: 500, profile: 'residential', baseLoadPU: 0.8, lights: 50 },
+  { id: 'TX-07', feeder: 'F3', pos: onStreet([780, 160]), ratedKVA: 630, profile: 'residential', baseLoadPU: 0.74, lights: 50 },
+  { id: 'TX-08', feeder: 'F3', pos: onStreet([920, -620]), ratedKVA: 500, profile: 'residential', baseLoadPU: 0.86, lights: 45 },
+  { id: 'TX-09', feeder: 'F3', pos: onStreet([120, -420]), ratedKVA: 630, profile: 'commercial', baseLoadPU: 0.7, lights: 40 },
 ]
+const TXP = (id: string) => TRANSFORMERS.find((t) => t.id === id)!.pos
+
+/** Radial feeder: substation → first transformer → next …, each leg routed along streets. */
+function feederLines(ids: string[]): XY[][] {
+  const stops = [SUBSTATION_POS, ...ids.map(TXP)]
+  return stops.slice(1).map((p, i) => streetRoute(stops[i], p))
+}
 
 export const FEEDERS: Feeder[] = [
-  { id: 'F1', name: 'Feeder F1 (north-west)', color: '#f5b942', transformers: ['TX-01', 'TX-02', 'TX-03'],
-    lines: [[SUBSTATION_POS, [650, 640], [-1030, 640], [-1030, 760]], [[-500, 640], [-500, 640]], [[150, 640], [150, 640]]] },
-  { id: 'F2', name: 'Feeder F2 (central)', color: '#f59e42', transformers: ['TX-04', 'TX-05', 'TX-06'],
-    lines: [[SUBSTATION_POS, [620, 480], [620, 30], [-185, 30], [-185, -110]], [[-185, 30], [-760, 30], [-760, -320]]] },
-  { id: 'F3', name: 'Feeder F3 (south-east)', color: '#e8c35a', transformers: ['TX-07', 'TX-08', 'TX-09'],
-    lines: [[SUBSTATION_POS, [1010, 480], [1010, -510], [300, -510], [300, -760]]] },
+  { id: 'F1', name: 'Feeder F1 (west and Jangwani)', color: '#f5b942', transformers: ['TX-01', 'TX-02', 'TX-03'], lines: feederLines(['TX-02', 'TX-01', 'TX-03']) },
+  { id: 'F2', name: 'Feeder F2 (Mchikichini to Upanga)', color: '#f59e42', transformers: ['TX-04', 'TX-05', 'TX-06'], lines: feederLines(['TX-06', 'TX-04', 'TX-05']) },
+  { id: 'F3', name: 'Feeder F3 (Kariakoo and city centre)', color: '#e8c35a', transformers: ['TX-07', 'TX-08', 'TX-09'], lines: feederLines(['TX-09', 'TX-08', 'TX-07']) },
 ]
 
 // ---------------- Water ----------------
+// R-01 is placed on a water tower mapped in OpenStreetMap; zones, demands and pipe routes are modelled.
 export interface WaterZone { id: string; name: string; poly: XY[]; center: XY; baseDemandLs: number; elevation: number }
 export const WATER_ZONES: WaterZone[] = [
-  { id: 'WZ-A', name: 'Service zone A (west)', poly: rect(-1250, -250, -500, 950), center: [-900, 150], baseDemandLs: 42, elevation: 8 },
-  { id: 'WZ-B', name: 'Service zone B (south)', poly: rect(-1250, -1100, 1250, -250), center: [350, -850], baseDemandLs: 36, elevation: 6 },
-  { id: 'WZ-C', name: 'Service zone C (east)', poly: rect(-500, -250, 1250, 950), center: [450, 250], baseDemandLs: 46, elevation: 7 },
+  { id: 'WZ-A', name: 'Service zone A (Ilala west, Mchikichini)', poly: UTIL.waterZones['WZ-A'], center: [-750, -450], baseDemandLs: 42, elevation: 8 },
+  { id: 'WZ-B', name: 'Service zone B (Jangwani, Upanga west)', poly: UTIL.waterZones['WZ-B'], center: [-350, 750], baseDemandLs: 36, elevation: 6 },
+  { id: 'WZ-C', name: 'Service zone C (Kariakoo, city centre)', poly: UTIL.waterZones['WZ-C'], center: [600, 50], baseDemandLs: 46, elevation: 7 },
 ]
-export const RESERVOIR = { id: 'R-01', capacityM3: 4200, depthM: 6, baseElevation: 38, pos: [-780, 780] as XY }
+const towerNear = (p: XY): XY => UTIL.waterTowers.reduce((b, q) => (dist(q, p) < dist(b, p) ? q : b), UTIL.waterTowers[0])
+export const RESERVOIR = { id: 'R-01', capacityM3: 4200, depthM: 6, baseElevation: 38, pos: towerNear([600, 850]) }
+
+export const BSP_POS: XY = onStreet([-1240, 790])
+export const PS01_POS: XY = onStreet([-1100, 700])
+export const PS02_POS: XY = (() => { const t = TXP('TX-04'); return [t[0] + 14, t[1] - 6] as XY })()
 
 export interface Main { id: string; name: string; pts: XY[]; zone?: string; diameterMm: number }
+const zc = (id: string) => WATER_ZONES.find((z) => z.id === id)!.center
 export const WATER_MAINS: Main[] = [
-  { id: 'WM-01', name: 'Rising main BSP-01 → R-01', pts: [[-1150, 870], [-1050, 840], [-780, 780]], diameterMm: 450 },
-  { id: 'WM-02', name: 'Trunk main R-01 → zone C', pts: [[-780, 780], [-780, 560], [820, 560], [820, -180]], zone: 'WZ-C', diameterMm: 400 },
-  { id: 'WM-03', name: 'Trunk main R-01 → zone A', pts: [[-780, 560], [-780, 180], [-1050, 180]], zone: 'WZ-A', diameterMm: 300 },
-  { id: 'WM-04', name: 'Suction main → PS-02', pts: [[-780, 180], [-130, 180], [-130, -170]], diameterMm: 300 },
-  { id: 'WM-05', name: 'Delivery main PS-02 → zone B', pts: [[-130, -170], [-130, -440], [420, -440], [420, -820]], zone: 'WZ-B', diameterMm: 300 },
+  { id: 'WM-01', name: 'Rising main BSP-01 → PS-01 → R-01', pts: [...streetRoute(BSP_POS, PS01_POS), ...streetRoute(PS01_POS, RESERVOIR.pos).slice(1)], diameterMm: 450 },
+  { id: 'WM-02', name: 'Trunk main R-01 → zone C', pts: streetRoute(RESERVOIR.pos, zc('WZ-C')), zone: 'WZ-C', diameterMm: 400 },
+  { id: 'WM-03', name: 'Trunk main R-01 → zone A', pts: streetRoute(RESERVOIR.pos, zc('WZ-A')), zone: 'WZ-A', diameterMm: 300 },
+  { id: 'WM-04', name: 'Suction main R-01 → PS-02', pts: streetRoute(RESERVOIR.pos, PS02_POS), diameterMm: 300 },
+  { id: 'WM-05', name: 'Delivery main PS-02 → zone B', pts: streetRoute(PS02_POS, zc('WZ-B')), zone: 'WZ-B', diameterMm: 300 },
 ]
 
+// ---------------- Streetlights ----------------
+/** Modelled streetlight columns every ~40 m along main roads, each fed from the nearest transformer. */
+export const STREETLIGHTS: { p: XY; tx: string }[] = (() => {
+  const out: { p: XY; tx: string }[] = []
+  const seen = new Set<string>()
+  for (const s of ROADS) {
+    if (HW_RANK[s.hw] < 3) continue
+    const off = s.oneway ? 6 : s.lanes * 1.75 + 3
+    for (let d = 15; d < s.length - 10; d += 40) {
+      const { p, heading } = pointAlong(s.pts, d)
+      const q: XY = [p[0] - Math.sin(heading) * off, p[1] + Math.cos(heading) * off]
+      const key = `${Math.round(q[0] / 12)}:${Math.round(q[1] / 12)}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      let best = TRANSFORMERS[0], bd = Infinity
+      for (const t of TRANSFORMERS) { const dd = dist(q, t.pos); if (dd < bd) { bd = dd; best = t } }
+      out.push({ p: [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10], tx: best.id })
+    }
+  }
+  return out
+})()
+
 // ---------------- Traffic signals ----------------
-// Signalised junctions are placed where two different main roads (tertiary or higher) meet. Junction nodes closer than 40 m (dual carriageways) share one controller.
+// Signalised junctions: every signal mapped in OpenStreetMap, plus junctions where two different main
+// roads (tertiary or higher) meet. Junction nodes closer than 40 m (dual carriageways) share one controller.
 // Fixed-time two-phase plans; timings are assumed, not taken from the city's signal plans.
 export const AMBER_S = 3
 export const ALL_RED_S = 2
@@ -220,6 +308,8 @@ export interface SignalDef {
   offset: number // s
   tx: string // transformer supplying the controller (no battery backup in the sample)
   approaches: SignalApproach[]
+  pedestrian: boolean // phase 1 serves a pedestrian crossing, not a road
+  mapped: boolean // a signal is mapped at this junction in OpenStreetMap (otherwise inferred)
 }
 
 function headingInto(s: RoadSeg, forward: boolean): number {
@@ -239,6 +329,12 @@ function buildSignals(): SignalDef[] {
     for (const s of segs) if (HW_RANK[s.hw] >= 3) major.set(named(s), Math.max(major.get(named(s)) ?? 0, HW_RANK[s.hw]))
     const ranks = [...major.values()].sort((a, b) => b - a)
     if (ranks.length >= 2 && ranks[0] >= 3 && ranks[1] >= 3) cand.push(n)
+  }
+  // junctions with a traffic signal mapped in OpenStreetMap are always signalised
+  const mappedNodes = new Set<string>()
+  for (const p of UTIL.osmSignals) {
+    const n = nearestNode(p)
+    if (dist(nodePos(n), p) < 30) { mappedNodes.add(n); if (!cand.includes(n)) cand.push(n) }
   }
   // cluster nearby junction nodes into one controller
   const clusters: string[][] = []
@@ -260,17 +356,26 @@ function buildSignals(): SignalDef[] {
       if (s.oneway && !forward) continue // one-way leaving the junction
       apps.push({ edge: s.id, node: n, forward, stopS: Math.max(s.length * 0.35, s.length - 11), heading: headingInto(s, forward), rank: HW_RANK[s.hw], cap: s.oneway ? s.capacity : s.capacity / 2, len: s.length })
     }
-    if (apps.length < 2) continue
+    const isMapped = c.some((n) => mappedNodes.has(n))
+    if (apps.length < (isMapped ? 1 : 2)) continue
     const main = [...apps].sort((a, b) => b.rank - a.rank || b.len - a.len)[0]
     const phaseOf = (h: number): 0 | 1 => {
       let d = Math.abs(h - main.heading) % Math.PI
       if (d > Math.PI / 2) d = Math.PI - d
       return d < Math.PI / 4 ? 0 : 1
     }
-    const approaches = apps.map(({ rank: _r, cap: _c, len: _l, ...a }) => ({ ...a, phase: phaseOf(a.heading) }))
-    if (!approaches.some((a) => a.phase === 1) || !approaches.some((a) => a.phase === 0)) continue
+    let approaches = apps.map(({ rank: _r, cap: _c, len: _l, ...a }) => ({ ...a, phase: phaseOf(a.heading) }))
+    let pedestrian = false
+    if (!approaches.some((a) => a.phase === 1)) {
+      if (!isMapped) continue
+      // mapped signal where all traffic runs one way: split by road name (merge), else a pedestrian crossing
+      const mainName = ROAD_BY_ID.get(main.edge)!.name
+      const byName = approaches.map((a) => ({ ...a, phase: (ROAD_BY_ID.get(a.edge)!.name === mainName ? 0 : 1) as 0 | 1 }))
+      if (byName.some((a) => a.phase === 1)) approaches = byName
+      else pedestrian = true
+    }
     const maxRank = Math.max(...apps.map((a) => a.rank))
-    const cycle = maxRank >= 6 ? 120 : maxRank >= 5 ? 100 : maxRank >= 4 ? 80 : 60
+    const cycle = pedestrian ? 60 : maxRank >= 6 ? 120 : maxRank >= 5 ? 100 : maxRank >= 4 ? 80 : 60
     const avail = cycle - 2 * (AMBER_S + ALL_RED_S)
     const cap0 = apps.filter((_, i) => approaches[i].phase === 0).reduce((a, x) => a + x.cap, 0)
     const cap1 = apps.filter((_, i) => approaches[i].phase === 1).reduce((a, x) => a + x.cap, 0)
@@ -279,7 +384,7 @@ function buildSignals(): SignalDef[] {
     const names = [...new Map(c.flatMap((n) => (inc.get(n) ?? []).filter((s) => !s.name.startsWith('Unnamed')).sort((a, b) => HW_RANK[b.hw] - HW_RANK[a.hw]).map((s) => [named(s), s.name] as const))).values()]
     let tx = TRANSFORMERS[0], bd = Infinity
     for (const t of TRANSFORMERS) { const d = dist(pos, t.pos); if (d < bd) { bd = d; tx = t } }
-    out.push({ id: '', name: names.length >= 2 ? `${names[0]} / ${names[1]}` : `${names[0] ?? 'Unnamed'} junction`, pos, nodes: c, cycle, green: [g0, avail - g0], offset: 0, tx: tx.id, approaches })
+    out.push({ id: '', name: pedestrian ? `${names[0] ?? 'Unnamed road'} pedestrian crossing` : names.length >= 2 ? `${names[0]} / ${names[1]}` : `${names[0] ?? 'Unnamed'} junction`, pedestrian, pos, nodes: c, cycle, green: [g0, avail - g0], offset: 0, tx: tx.id, approaches, mapped: c.some((n) => mappedNodes.has(n)) })
   }
   out.sort((a, b) => b.pos[1] - a.pos[1] || a.pos[0] - b.pos[0])
   out.forEach((s, i) => { s.id = `TL-${String(i + 1).padStart(2, '0')}`; s.offset = Math.floor(hashRandom(i + 1, 77) * s.cycle) })
@@ -349,13 +454,20 @@ export const WASTE_VEHICLES = [
 ]
 
 // ---------------- Buildings & public facilities ----------------
-export interface FacilityDef { id: string; name: string; kind: string; pos: XY; floors: number; areaM2: number; tx: string; zone: string; peakKW: number; waterLs: number; backup: boolean; profile: 'hospital' | 'office' | 'school' | 'market' | 'terminal' }
+export interface FacilityDef { id: string; name: string; kind: string; pos: XY; floors: number; areaM2: number; tx: string; zone: string; peakKW: number; waterLs: number; backup: boolean; profile: 'hospital' | 'office' | 'school' | 'market' | 'terminal'; footprint?: { l: number; w: number; angle: number }; mapped: boolean }
+/** Facility at a real building mapped in OpenStreetMap (name and footprint); loads and supplies are sample values. */
+function facility(id: string, kind: string, fallback: { name: string; pos: XY }, d: Omit<FacilityDef, 'id' | 'name' | 'kind' | 'pos' | 'zone' | 'mapped'>): FacilityDef {
+  const m = UTIL.facilities[id]
+  const pos = m ? m.pos : fallback.pos
+  const zone = WATER_ZONES.find((z) => pointInPolygon(pos, z.poly))?.id ?? 'WZ-C'
+  return { id, kind, name: m ? m.name : fallback.name, pos, zone, mapped: !!m, footprint: m ? { l: m.l, w: m.w, angle: m.angle } : undefined, ...d }
+}
 export const FACILITIES: FacilityDef[] = [
-  { id: 'BLD-HOSP', name: 'District hospital (sample)', kind: 'Hospital', pos: [-300, -200], floors: 4, areaM2: 9800, tx: 'TX-04', zone: 'WZ-B', peakKW: 210, waterLs: 3.2, backup: true, profile: 'hospital' },
-  { id: 'BLD-SCH', name: 'Primary school (sample)', kind: 'School', pos: [-930, -420], floors: 2, areaM2: 3600, tx: 'TX-06', zone: 'WZ-B', peakKW: 45, waterLs: 0.9, backup: false, profile: 'school' },
-  { id: 'BLD-MKT', name: 'Central market hall (sample)', kind: 'Market', pos: [130, 90], floors: 1, areaM2: 6400, tx: 'TX-05', zone: 'WZ-C', peakKW: 120, waterLs: 1.6, backup: false, profile: 'market' },
-  { id: 'BLD-GOV', name: 'Municipal office (sample)', kind: 'Government office', pos: [330, 720], floors: 6, areaM2: 8200, tx: 'TX-03', zone: 'WZ-C', peakKW: 160, waterLs: 1.1, backup: true, profile: 'office' },
-  { id: 'BLD-TERM', name: 'Bus terminal (sample)', kind: 'Transport terminal', pos: [1080, 220], floors: 1, areaM2: 5200, tx: 'TX-07', zone: 'WZ-C', peakKW: 70, waterLs: 0.8, backup: false, profile: 'terminal' },
+  facility('BLD-HOSP', 'Hospital', { name: 'Hospital', pos: [-280, 970] }, { floors: 4, areaM2: 9800, tx: 'TX-04', peakKW: 210, waterLs: 3.2, backup: true, profile: 'hospital' }),
+  facility('BLD-SCH', 'School', { name: 'Primary school', pos: [-660, -385] }, { floors: 2, areaM2: 3600, tx: 'TX-06', peakKW: 45, waterLs: 0.9, backup: false, profile: 'school' }),
+  facility('BLD-MKT', 'Market', { name: 'Kariakoo market', pos: [48, -350] }, { floors: 3, areaM2: 12000, tx: 'TX-09', peakKW: 120, waterLs: 1.6, backup: false, profile: 'market' }),
+  facility('BLD-GOV', 'Government office', { name: 'Government office block', pos: [757, 125] }, { floors: 6, areaM2: 8200, tx: 'TX-07', peakKW: 160, waterLs: 1.1, backup: true, profile: 'office' }),
+  facility('BLD-TERM', 'Railway station', { name: 'Railway station', pos: [1112, -687] }, { floors: 1, areaM2: 5200, tx: 'TX-08', peakKW: 70, waterLs: 0.8, backup: false, profile: 'terminal' }),
 ]
 
 function segMid(id: string): XY {
@@ -374,18 +486,18 @@ export const ASSETS: AssetDef[] = [
     floodCell: floodCellAt(t.pos),
     description: `Sample ${t.profile} distribution transformer on ${t.feeder}.`,
   })),
-  { id: 'BSP-01', name: 'Bulk supply point BSP-01', type: 'Bulk water supply', dept: 'water', pos: [-1150, 870],
+  { id: 'BSP-01', name: 'Bulk supply point BSP-01', type: 'Bulk water supply', dept: 'water', pos: BSP_POS,
     attrs: [A('Max supply (sample)', 400, 'L/s')], related: ['PS-01'], description: 'Sample bulk supply connection into the demonstration zone.' },
-  { id: 'PS-01', name: 'Pumping station PS-01', type: 'Pumping station', dept: 'water', pos: [-1050, 840],
+  { id: 'PS-01', name: 'Pumping station PS-01', type: 'Pumping station', dept: 'water', pos: PS01_POS,
     attrs: [A('Duty pumps', 2), A('Duty point per pump (sample)', 150, 'L/s'), A('Duty head', 46, 'm'), A('Efficiency (assumed)', 72, '%'), A('Power from', 'TX-01')],
     related: ['BSP-01', 'R-01', 'TX-01'], description: 'Sample pumping station lifting water to reservoir R-01. Level-controlled duty/assist pumps.' },
   { id: 'R-01', name: 'Elevated reservoir R-01', type: 'Reservoir', dept: 'water', pos: RESERVOIR.pos,
     attrs: [A('Capacity (sample)', RESERVOIR.capacityM3, 'm³'), A('Operating depth', RESERVOIR.depthM, 'm'), A('Base elevation', RESERVOIR.baseElevation, 'm'), A('Serves', 'WZ-A, WZ-C, PS-02')],
     related: ['PS-01', 'PS-02', 'WZ-A', 'WZ-C'], description: 'Sample elevated storage serving zones A and C by gravity, and zone B via booster PS-02.' },
-  { id: 'PS-02', name: 'Booster station PS-02', type: 'Booster pumping station', dept: 'water', pos: [-130, -170],
+  { id: 'PS-02', name: 'Booster station PS-02', type: 'Booster pumping station', dept: 'water', pos: PS02_POS,
     attrs: [A('Duty head', 28, 'm'), A('Efficiency (assumed)', 68, '%'), A('Power from', 'TX-04')],
-    related: ['R-01', 'WZ-B', 'TX-04'], floodCell: floodCellAt([-130, -170]),
-    description: 'Sample booster station supplying zone B. Its transformer sits in a low-lying area.' },
+    related: ['R-01', 'WZ-B', 'TX-04'], floodCell: floodCellAt(PS02_POS),
+    description: 'Sample booster station supplying zone B. It and its transformer sit in the low-lying Jangwani stretch.' },
   ...WATER_ZONES.map<AssetDef>((z) => ({
     id: z.id, name: z.name, type: 'Water service zone', dept: 'water', pos: z.center,
     attrs: [A('Average demand (sample)', z.baseDemandLs, 'L/s'), A('Ground elevation', z.elevation, 'm'), A('Estimated leakage (assumed)', 18, '%')],
@@ -429,14 +541,14 @@ export const ASSETS: AssetDef[] = [
   })),
   ...SIGNALS.map<AssetDef>((g) => ({
     id: g.id, name: `Traffic signal ${g.id} · ${g.name}`, type: 'Traffic signal', dept: 'transport', pos: g.pos,
-    attrs: [A('Control', 'Fixed time, 2 phases'), A('Cycle length (assumed)', g.cycle, 's'), A('Main-road green', g.green[0], 's'), A('Side-road green', g.green[1], 's'), A('Amber / all-red', `${AMBER_S} / ${ALL_RED_S}`, 's'), A('Approaches', g.approaches.length), A('Controller power from', g.tx)],
+    attrs: [A('Location source', g.mapped ? 'OpenStreetMap' : 'Inferred'), A('Control', g.pedestrian ? 'Fixed time, traffic + pedestrian phase' : 'Fixed time, 2 phases'), A('Cycle length (assumed)', g.cycle, 's'), A('Main-road green', g.green[0], 's'), A(g.pedestrian ? 'Pedestrian green' : 'Side-road green', g.green[1], 's'), A('Amber / all-red', `${AMBER_S} / ${ALL_RED_S}`, 's'), A('Approaches', g.approaches.length), A('Controller power from', g.tx)],
     related: [g.tx, ...new Set(g.approaches.map((a) => a.edge))].slice(0, 7), floodCell: floodCellAt(g.pos),
-    description: 'Signalised junction on the real street network. Timings are assumed fixed-time plans; the controller has no battery backup in this sample, so it goes dark when its transformer is out.',
+    description: `${g.mapped ? 'Traffic signal mapped in OpenStreetMap at this junction.' : 'Signal location inferred from the road hierarchy (no signal mapped in OpenStreetMap).'} Timings are assumed fixed-time plans; the controller has no battery backup in this sample, so it goes dark when its transformer is out.`,
   })),
   ...FACILITIES.map<AssetDef>((f) => ({
     id: f.id, name: f.name, type: f.kind, dept: 'buildings', pos: f.pos,
     attrs: [A('Floors (sample)', f.floors), A('Floor area (sample)', f.areaM2, 'm²'), A('Supplied by transformer', f.tx), A('Water service zone', f.zone), A('Backup generator', f.backup ? 'Yes (documented in sample)' : 'None recorded')],
-    related: [f.tx, f.zone], floodCell: floodCellAt(f.pos), description: 'Sample public facility. Occupancy and ownership are not inferred.',
+    related: [f.tx, f.zone], floodCell: floodCellAt(f.pos), description: f.mapped ? 'Real building (name and footprint from OpenStreetMap). Electrical load, water use, supply arrangement and backup are sample values, not facility data.' : 'Sample public facility. Occupancy and ownership are not inferred.',
   })),
 ]
 

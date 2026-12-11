@@ -43,9 +43,10 @@ const LAYER_GROUPS: Record<LayerId, string[]> = {
   roads: ['tw-roads-casing', 'tw-roads', 'tw-roads-closed', 'tw-oneway'],
   signals: ['tw-signal-junction', 'tw-signal-heads'],
   corridor: ['tw-corridor-base', 'tw-corridor', 'tw-route-nodes'],
-  drainage: ['tw-drain-bed', 'tw-drain-flow'],
+  drainage: ['tw-ponds', 'tw-river', 'tw-minor-drains', 'tw-drain-bed', 'tw-drain-flow'],
   water: ['tw-water-bed', 'tw-water-flow'],
-  power: ['tw-power'],
+  power: ['tw-substation', 'tw-hv', 'tw-hv-towers', 'tw-power'],
+  lights: ['tw-streetlights'],
   vehicles: ['tw-vehicles'],
   assets: [],
   incidents: [],
@@ -158,6 +159,9 @@ export default function MapView() {
     map.addSource('routeNodes', { type: 'geojson', data: G.routeNodesFC(w) })
     map.addSource('wasteRoutes', { type: 'geojson', data: G.wasteRoutesFC(w) })
     map.addSource('vehicles', { type: 'geojson', data: G.vehiclesFC() })
+    map.addSource('mappedWater', { type: 'geojson', data: G.mappedWaterFC })
+    map.addSource('grid', { type: 'geojson', data: G.gridFC })
+    map.addSource('streetlights', { type: 'geojson', data: G.streetlightsFC(w) })
     map.addSource('signals', { type: 'geojson', data: G.signalsFC(w) })
     map.addSource('signalHeads', { type: 'geojson', data: G.signalHeadsFC(w) })
     map.addImage('tw-arrow', arrowImage(), { pixelRatio: 2 })
@@ -182,12 +186,22 @@ export default function MapView() {
       'circle-color': ['match', ['get', 'kind'], 'affected', 'rgba(0,0,0,0)', 'from', '#f8fafc', '#0f172a'],
       'circle-stroke-color': ['match', ['get', 'kind'], 'affected', '#f43f5e', '#f8fafc'],
       'circle-stroke-width': ['match', ['get', 'kind'], 'affected', 2, 2.5] } })
+    map.addLayer({ id: 'tw-ponds', type: 'fill', source: 'mappedWater', filter: ['==', ['get', 'kind'], 'pond'], paint: { 'fill-color': '#0c4a6e', 'fill-opacity': 0.75, 'fill-outline-color': '#38bdf8' } })
+    map.addLayer({ id: 'tw-river', type: 'line', source: 'mappedWater', filter: ['==', ['get', 'kind'], 'river'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1d6fa5', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 3, 17, 14] } })
+    map.addLayer({ id: 'tw-minor-drains', type: 'line', source: 'mappedWater', filter: ['==', ['get', 'kind'], 'drain'], paint: { 'line-color': '#2b8a9c', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 0.6, 17, 2], 'line-opacity': 0.8 } })
     map.addLayer({ id: 'tw-drain-bed', type: 'line', source: 'drainage', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f3b3a', 'line-width': ['*', ['get', 'width'], 1.6] } })
     map.addLayer({ id: 'tw-drain-flow', type: 'line', source: 'drainage', layout: { 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
     map.addLayer({ id: 'tw-water-bed', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': '#0c3a57', 'line-width': ['+', ['get', 'width'], 2] } })
     map.addLayer({ id: 'tw-water-flow', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'flowing'], 1], '#38bdf8', '#475569'], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
+    map.addLayer({ id: 'tw-substation', type: 'fill', source: 'grid', filter: ['==', ['get', 'kind'], 'substation'], paint: { 'fill-color': '#f5b942', 'fill-opacity': 0.18, 'fill-outline-color': '#f5b942' } })
+    map.addLayer({ id: 'tw-hv', type: 'line', source: 'grid', filter: ['==', ['get', 'kind'], 'hv'], paint: { 'line-color': '#fde68a', 'line-width': 1.8, 'line-opacity': 0.9 } })
+    map.addLayer({ id: 'tw-hv-towers', type: 'circle', source: 'grid', filter: ['==', ['get', 'kind'], 'tower'], paint: { 'circle-radius': 3, 'circle-color': '#0f172a', 'circle-stroke-color': '#fde68a', 'circle-stroke-width': 1.5 } })
     map.addLayer({ id: 'tw-power', type: 'line', source: 'power', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'on'], 1], ['get', 'color'], '#64748b'], 'line-width': 1.6, 'line-dasharray': [6, 2] } })
     map.addLayer({ id: 'tw-waste-route', type: 'line', source: 'wasteRoutes', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#a3e635', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [1, 1.5] } })
+    map.addLayer({ id: 'tw-streetlights', type: 'circle', source: 'streetlights', minzoom: 14, paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 1, 17, 2.6],
+      'circle-color': ['case', ['==', ['get', 'on'], 1], '#ffd27a', '#334155'],
+      'circle-blur': ['case', ['==', ['get', 'on'], 1], 0.6, 0] } })
     map.addLayer({ id: 'tw-signal-junction', type: 'circle', source: 'signals', paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 3, 16, 6, 18, 9],
       'circle-color': ['case', ['==', ['get', 'dark'], 1], '#111827', '#0f172a'],
@@ -286,6 +300,7 @@ export default function MapView() {
     const set = (id: string, data: GeoJSON.FeatureCollection) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(data)
     set('roads', G.roadsFC(w))
     set('signals', G.signalsFC(w))
+    if (useSim.getState().layers.lights) set('streetlights', G.streetlightsFC(w))
     set('drainage', G.drainageFC(w))
     set('flood', G.floodFC(w))
     set('zones', G.zonesFC(w))

@@ -40,7 +40,7 @@ export default function ReportModal() {
     `- Model: ${MODEL_VERSION}, seed ${w.seed0}`,
     `- Scenario start: ${fmtClock(rec.startedAt)} EAT`,
     `- Inputs: peak ${i.peakIntensity} mm/h, ${i.durationMin} min, ${i.profile} profile, drain blockage ${i.blockagePct} %`,
-    `- Geographic scope: demonstration zone (schematic), Dar es Salaam reference city`,
+    `- Geographic scope: central Dar es Salaam demonstration zone (OpenStreetMap geometry, simulated data)`,
     '',
     '## Results',
     '',

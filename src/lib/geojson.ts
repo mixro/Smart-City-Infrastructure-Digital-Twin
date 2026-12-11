@@ -1,5 +1,5 @@
 import type { FeatureCollection } from 'geojson'
-import { HW_RANK, SIGNALS, nodePos, type HighwayClass } from '../engine/city'
+import { HV_LINE, HW_RANK, MINOR_DRAINS, PONDS, RIVERS, SIGNALS, STREETLIGHTS, SUBSTATION_POLY, nodePos, type HighwayClass } from '../engine/city'
 import { CATCHMENTS, FEEDERS, FLOOD_CELLS, REACHES, ROADS, ROAD_BY_ID, WATER_MAINS, WATER_ZONES } from '../engine/city'
 import { pointAlong, toLngLat, type XY } from '../engine/geo'
 import { aspectAt } from '../engine/signals'
@@ -119,5 +119,33 @@ export function signalHeadsFC(w: World): FeatureCollection {
   return {
     type: 'FeatureCollection',
     features: HEADS.map((h) => ({ type: 'Feature', properties: { id: h.sig.id, aspect: aspectAt(h.sig, h.app.phase, signalClock.t, w.signals[h.sig.id]?.dark) }, geometry: { type: 'Point', coordinates: h.ll } })),
+  }
+}
+
+/** Mapped water: river, ponds and minor drains (OpenStreetMap). */
+export const mappedWaterFC: FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [
+    ...PONDS.map((p) => ({ type: 'Feature' as const, properties: { kind: 'pond', name: p.name }, geometry: poly(p.poly) })),
+    ...RIVERS.map((r) => ({ type: 'Feature' as const, properties: { kind: 'river', name: r.name }, geometry: line(r.pts) })),
+    ...MINOR_DRAINS.map((d) => ({ type: 'Feature' as const, properties: { kind: 'drain', name: 'Drain (mapped)' }, geometry: line(d) })),
+  ],
+}
+
+/** Mapped substation footprint and high-voltage line. */
+export const gridFC: FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [
+    { type: 'Feature', properties: { kind: 'substation' }, geometry: poly(SUBSTATION_POLY) },
+    { type: 'Feature', properties: { kind: 'hv' }, geometry: line(HV_LINE) },
+    ...HV_LINE.slice(1, -1).map((p) => ({ type: 'Feature' as const, properties: { kind: 'tower' }, geometry: { type: 'Point' as const, coordinates: toLngLat(p) } })),
+  ],
+}
+
+/** Streetlights: lit when scheduled and their transformer is energised. */
+export function streetlightsFC(w: World): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: STREETLIGHTS.map((l) => ({ type: 'Feature', properties: { on: w.tx[l.tx]?.lightsOn ? 1 : 0, tx: l.tx }, geometry: { type: 'Point', coordinates: toLngLat(l.p) } })),
   }
 }

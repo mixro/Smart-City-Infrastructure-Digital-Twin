@@ -8,9 +8,10 @@ const ROWS: { id: LayerId; label: string; swatch: string }[] = [
   { id: 'signals', label: 'Traffic signals (live phase)', swatch: 'linear-gradient(90deg,#ef4444,#f59e0b,#22c55e)' },
   { id: 'vehicles', label: 'Vehicle flow (illustrative)', swatch: '#e2e8f0' },
   { id: 'corridor', label: 'Cross-town route', swatch: '#f8fafc' },
-  { id: 'power', label: '11 kV feeders', swatch: '#f5b942' },
+  { id: 'power', label: 'Power: HV line, substation, 11 kV feeders', swatch: '#f5b942' },
+  { id: 'lights', label: 'Streetlights', swatch: '#ffd27a' },
   { id: 'water', label: 'Water mains', swatch: '#38bdf8' },
-  { id: 'drainage', label: 'Stormwater channels', swatch: '#2dd4bf' },
+  { id: 'drainage', label: 'Streams, river and drains', swatch: '#2dd4bf' },
   { id: 'flood', label: 'Flood-prone cells', swatch: '#3b82f6' },
   { id: 'zones', label: 'Water service zones', swatch: '#0ea5e9' },
   { id: 'catchments', label: 'Drainage catchments', swatch: '#14b8a6' },
@@ -39,7 +40,7 @@ export default function LayerPanel() {
           <div className="lp-legend">
             {(['free', 'moderate', 'heavy', 'severe', 'closed'] as const).map((k) => <span key={k}><i style={{ background: CONGESTION_COLOR[k] }} />{k}</span>)}
           </div>
-          <p className="lp-note">Streets and buildings follow <b>real OpenStreetMap geometry</b>. Traffic, signal timings, cables, pipes and drains are <b>simulated or schematic</b>.</p>
+          <p className="lp-note">Streets, buildings, streams, the river, the substation, HV towers and named facilities are <b>real OpenStreetMap geometry</b>. Readings, signal timings, cable and pipe routes, zones and flood cells are <b>simulated or modelled</b>.</p>
         </div>
       )}
     </div>

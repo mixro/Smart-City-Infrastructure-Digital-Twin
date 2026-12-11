@@ -2,7 +2,7 @@
 
 A frontend-only digital twin demonstration for a **Dar es Salaam reference zone**, built with React, TypeScript and Vite and deployed as a static site on Netlify.
 
-> **Every value on this site is simulated.** The asset inventory, network layouts, ratings and capacities are invented sample data. Nothing is live, and nothing comes from TANESCO, DAWASA, TANROADS or any operator. Streets and building footprints are real OpenStreetMap geometry (via Overture Maps); cables, pipes and drains are schematic, and traffic signal locations and timings are inferred, not official.
+> **Every value on this site is simulated.** The asset inventory, network layouts, ratings and capacities are invented sample data. Nothing is live, and nothing comes from TANESCO, DAWASA, TANROADS or any operator. Map geometry is real where open data exists (OpenStreetMap via Overture Maps): streets, buildings, streams and the Msimbazi River, the substation and its high-voltage towers, mapped traffic signals, a water tower and named facilities. Cables, pipes, service zones, catchments and flood-prone stretches are modelled and routed along the real streets. The Sources page lists what is real and what is modelled for each layer.
 
 ## What it does
 
@@ -65,13 +65,15 @@ src/
 
 ## Map data
 
-`src/data/roads.json` and `src/data/buildings.json` are static extracts, rebuilt with the scripts in `scripts/mapdata/`:
+`src/data/roads.json`, `src/data/buildings.json` and `src/data/utilities.json` are static extracts, rebuilt with the scripts in `scripts/mapdata/`:
 
 ```bash
 pip install pyarrow shapely
 python3 scripts/mapdata/fetch_overture.py segment transportation /tmp/seg.geojson
 python3 scripts/mapdata/fetch_overture.py building buildings /tmp/bld.geojson
 python3 scripts/mapdata/build_network.py /tmp/seg.geojson /tmp/bld.geojson src/data
+for t in "water base" "infrastructure base"; do set -- $t; python3 scripts/mapdata/fetch_overture.py $1 $2 /tmp/$1.geojson; done
+python3 scripts/mapdata/build_utilities.py /tmp src/data
 ```
 
 Data © OpenStreetMap contributors (ODbL), distributed by the Overture Maps Foundation.

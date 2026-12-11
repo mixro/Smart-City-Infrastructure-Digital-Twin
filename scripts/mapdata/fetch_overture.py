@@ -17,7 +17,8 @@ import shapely.wkb
 RELEASE = '2026-11-18.0'
 XMIN, YMIN, XMAX, YMAX = 39.2600, -6.8290, 39.2890, -6.8040  # demo zone + margin (WGS84)
 KEEP = ('id', 'geometry', 'class', 'subtype', 'names', 'road_flags', 'speed_limits', 'width_rules', 'access_restrictions',
-        'road_surface', 'level_rules', 'connectors', 'height', 'num_floors', 'routes')
+        'road_surface', 'level_rules', 'connectors', 'height', 'num_floors', 'routes', 'categories', 'basic_category',
+        'confidence', 'is_intermittent', 'is_salt', 'source_tags')
 
 typ, theme, out = sys.argv[1], sys.argv[2], sys.argv[3]
 s3 = fs.S3FileSystem(anonymous=True, region='us-west-2')

@@ -1,13 +1,14 @@
 /**
  * 3D twin view (React Three Fiber). Same local frame as the map: three.x = east, three.z = −north.
- * Streets and building footprints come from OpenStreetMap (via Overture Maps); utility networks are schematic;
+ * Streets, buildings, waterways, the substation and HV towers come from OpenStreetMap (via Overture Maps);
+ * cable and pipe routes are modelled along streets;
  * water levels use vertical exaggeration.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, Line } from '@react-three/drei'
 import * as THREE from 'three'
-import { ASSETS, FACILITIES, WASTE_VEHICLES, COLLECTION_POINTS, TRANSFER_STATION, FEEDERS, FLOOD_CELLS, HW_RANK, REACHES, RESERVOIR, ROADS, ROAD_BY_ID, SIGNALS, TRANSFORMERS, WATER_MAINS, nodePos, type RoadSeg } from '../engine/city'
+import { HV_LINE, MINOR_DRAINS, PONDS, PS01_POS, PS02_POS, RIVERS, STREETLIGHTS, SUBSTATION_POLY, SUBSTATION_POS, ASSETS, FACILITIES, WASTE_VEHICLES, COLLECTION_POINTS, TRANSFER_STATION, FEEDERS, FLOOD_CELLS, HW_RANK, REACHES, RESERVOIR, ROADS, ROAD_BY_ID, SIGNALS, TRANSFORMERS, WATER_MAINS, nodePos, type RoadSeg } from '../engine/city'
 import { dist, pointAlong, type XY } from '../engine/geo'
 import { aspectAt } from '../engine/signals'
 import { hashRandom } from '../engine/rng'
@@ -21,6 +22,34 @@ import { CONGESTION_COLOR, DEPT_COLOR, fillColor } from '../lib/theme'
 const V3 = ([x, y]: XY, h = 0) => new THREE.Vector3(x, h, -y)
 const WATER_EXAG = 12
 const world = () => viewWorld()
+
+function flatPoly(poly: XY[], h: number) {
+  const shape = new THREE.Shape(poly.map(([x, y]) => new THREE.Vector2(x, y)))
+  const g = new THREE.ShapeGeometry(shape)
+  g.rotateX(-Math.PI / 2)
+  g.translate(0, h, 0)
+  return g
+}
+const SUB_GEOM = flatPoly(SUBSTATION_POLY, 0.4)
+
+/** Mapped river, ponds and minor drains (OpenStreetMap), shown as context. */
+function MappedWater() {
+  const ponds = useMemo(() => PONDS.map((p) => flatPoly(p.poly, 0.2)), [])
+  const drains = useMemo(() => {
+    const v: number[] = []
+    for (const l of MINOR_DRAINS) for (let i = 1; i < l.length; i++) v.push(l[i - 1][0], 0.5, -l[i - 1][1], l[i][0], 0.5, -l[i][1])
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3))
+    return g
+  }, [])
+  return (
+    <group>
+      {ponds.map((g, i) => <mesh key={i} geometry={g}><meshStandardMaterial color="#0e4a6e" roughness={0.2} metalness={0.3} side={THREE.DoubleSide} /></mesh>)}
+      {RIVERS.map((r, i) => <Line key={i} points={r.pts.map((p) => V3(p, 0.6))} color="#1d6fa5" lineWidth={6} />)}
+      <lineSegments geometry={drains}><lineBasicMaterial color="#2b7a8c" transparent opacity={0.7} /></lineSegments>
+    </group>
+  )
+}
 
 // ---------------------------------------------------------------- lighting
 function Lighting() {
@@ -219,14 +248,15 @@ function Facilities() {
     <group>
       {FACILITIES.map((f) => {
         const side = Math.sqrt(f.areaM2 / f.floors)
+        const [bl, bw] = f.footprint ? [f.footprint.l, f.footprint.w] : [side, side * 0.8]
         const h = f.floors * 4.2
         return (
           <group key={f.id} position={V3(f.pos)} onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: f.id }) }}>
-            <mesh position={[0, h / 2, 0]}><boxGeometry args={[side, h, side * 0.8]} /><meshStandardMaterial ref={(m) => { if (m) mats.current[f.id] = m }} color="#4a3a52" roughness={0.6} metalness={0.2} /></mesh>
+            <mesh position={[0, h / 2, 0]} rotation-y={f.footprint?.angle ?? 0}><boxGeometry args={[bl, h, bw]} /><meshStandardMaterial ref={(m) => { if (m) mats.current[f.id] = m }} color="#4a3a52" roughness={0.6} metalness={0.2} /></mesh>
             {f.profile === 'hospital' && (
               <group position={[0, h + 0.6, 0]} rotation-x={-Math.PI / 2}>
-                <mesh><planeGeometry args={[24, 7]} /><meshBasicMaterial color="#ef4444" /></mesh>
-                <mesh><planeGeometry args={[7, 24]} /><meshBasicMaterial color="#ef4444" /></mesh>
+                <mesh><planeGeometry args={[14, 4]} /><meshBasicMaterial color="#ef4444" /></mesh>
+                <mesh><planeGeometry args={[4, 14]} /><meshBasicMaterial color="#ef4444" /></mesh>
               </group>
             )}
           </group>
@@ -414,21 +444,7 @@ function TrafficSignals() {
 // ---------------------------------------------------------------- streetlights (outage visible at night)
 function Streetlights() {
   const ref = useRef<THREE.InstancedMesh>(null)
-  const nodes = useMemo(() => {
-    const out: { p: XY; tx: string }[] = []
-    const lit = new Set<string>()
-    for (const s of ROADS) if (HW_RANK[s.hw] >= 3) { lit.add(s.a); lit.add(s.b) }
-    for (const n of lit) {
-      const p = nodePos(n)
-      for (const off of [[9, 9]] as XY[]) {
-        const q: XY = [p[0] + off[0], p[1] + off[1]]
-        let best = TRANSFORMERS[0], bd = Infinity
-        for (const t of TRANSFORMERS) { const d = dist(q, t.pos); if (d < bd) { bd = d; best = t } }
-        out.push({ p: q, tx: best.id })
-      }
-    }
-    return out
-  }, [])
+  const nodes = STREETLIGHTS
   const col = useMemo(() => new THREE.Color(), [])
   const last = useRef(-1)
   useFrame(({ clock }) => {
@@ -436,7 +452,7 @@ function Streetlights() {
     if (!m || clock.elapsedTime - last.current < 0.3) return
     if (last.current < 0) {
       const o = new THREE.Object3D()
-      nodes.forEach((n, k) => { o.position.set(n.p[0], 9, -n.p[1]); o.updateMatrix(); m.setMatrixAt(k, o.matrix) })
+      nodes.forEach((n, k) => { o.position.set(n.p[0], 8, -n.p[1]); o.updateMatrix(); m.setMatrixAt(k, o.matrix) })
       m.instanceMatrix.needsUpdate = true
     }
     last.current = clock.elapsedTime
@@ -446,7 +462,7 @@ function Streetlights() {
   })
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, nodes.length]}>
-      <sphereGeometry args={[3.2, 8, 8]} />
+      <sphereGeometry args={[1.4, 8, 8]} />
       <meshBasicMaterial toneMapped={false} />
     </instancedMesh>
   )
@@ -560,8 +576,8 @@ function WaterNet() {
         <mesh position={[0, 60.5, 0]}><cylinderGeometry args={[31, 31, 1, 32]} /><meshStandardMaterial color="#475569" /></mesh>
         <mesh ref={resWater} position={[0, 48, 0]}><cylinderGeometry args={[29, 29, 24, 32]} /><meshStandardMaterial color="#0ea5e9" emissive="#0369a1" emissiveIntensity={0.5} transparent opacity={0.85} /></mesh>
       </group>
-      {pump([-1050, 840], imp1, 'PS-01')}
-      {pump([-130, -170], imp2, 'PS-02')}
+      {pump(PS01_POS, imp1, 'PS-01')}
+      {pump(PS02_POS, imp2, 'PS-02')}
     </group>
   )
 }
@@ -595,20 +611,30 @@ function Electrical() {
   })
   return (
     <group>
-      <group position={V3([650, 480])} onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: 'SS-01' }) }}>
-        <mesh position={[0, 0.5, 0]}><boxGeometry args={[90, 1, 70]} /><meshStandardMaterial color="#1f2937" /></mesh>
-        {[[-25, -15], [0, -15], [25, -15]].map(([x, z], i) => <mesh key={i} position={[x, 9, z]}><boxGeometry args={[16, 18, 14]} /><meshStandardMaterial color="#4b5563" metalness={0.5} roughness={0.4} emissive="#f5b942" emissiveIntensity={0.08} /></mesh>)}
-        <mesh position={[0, 7, 18]}><boxGeometry args={[70, 14, 16]} /><meshStandardMaterial color="#374151" /></mesh>
+      <group onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: 'SS-01' }) }}>
+        <mesh geometry={SUB_GEOM}><meshStandardMaterial color="#1f2937" side={THREE.DoubleSide} /></mesh>
+        <group position={V3(SUBSTATION_POS)}>
+          {[[-18, -10], [0, -10], [18, -10]].map(([x, z], i) => <mesh key={i} position={[x, 4.5, z]}><boxGeometry args={[9, 9, 7]} /><meshStandardMaterial color="#4b5563" metalness={0.5} roughness={0.4} emissive="#f5b942" emissiveIntensity={0.08} /></mesh>)}
+          <mesh position={[0, 4, 14]}><boxGeometry args={[40, 8, 10]} /><meshStandardMaterial color="#374151" /></mesh>
+        </group>
       </group>
+      {/* incoming high-voltage line through the mapped tower positions */}
+      <Line points={HV_LINE.map((p) => V3(p, 26))} color="#fde68a" lineWidth={1.4} transparent opacity={0.85} />
+      {HV_LINE.slice(1, -1).map((p, i) => (
+        <group key={i} position={V3(p)}>
+          <mesh position={[0, 13, 0]}><cylinderGeometry args={[0.6, 2.2, 26, 4]} /><meshStandardMaterial color="#94a3b8" metalness={0.6} wireframe /></mesh>
+          <mesh position={[0, 25, 0]}><boxGeometry args={[12, 0.6, 0.6]} /><meshStandardMaterial color="#94a3b8" /></mesh>
+        </group>
+      ))}
       {TRANSFORMERS.map((t) => (
         <group key={t.id} position={V3(t.pos)} onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: t.id }) }}>
-          <mesh position={[0, 0.5, 0]}><boxGeometry args={[22, 1, 18]} /><meshStandardMaterial color="#1f2937" /></mesh>
-          <mesh ref={(m) => { if (m) tx.current[t.id] = m }} position={[0, 7, 0]}><boxGeometry args={[12, 12, 9]} /><meshStandardMaterial color="#64748b" metalness={0.4} roughness={0.5} /></mesh>
-          <mesh ref={(m) => { if (m) rings.current[t.id] = m }} position={[0, 1.5, 0]} rotation-x={-Math.PI / 2} visible={false}><ringGeometry args={[16, 19, 32]} /><meshBasicMaterial color="#ef4444" transparent opacity={0.8} /></mesh>
+          <mesh position={[0, 0.3, 0]}><boxGeometry args={[7, 0.6, 6]} /><meshStandardMaterial color="#1f2937" /></mesh>
+          <mesh ref={(m) => { if (m) tx.current[t.id] = m }} position={[0, 2, 0]}><boxGeometry args={[4, 3, 3]} /><meshStandardMaterial color="#64748b" metalness={0.4} roughness={0.5} /></mesh>
+          <mesh ref={(m) => { if (m) rings.current[t.id] = m }} position={[0, 1, 0]} rotation-x={-Math.PI / 2} visible={false}><ringGeometry args={[9, 11, 32]} /><meshBasicMaterial color="#ef4444" transparent opacity={0.8} /></mesh>
         </group>
       ))}
       {FEEDER_LINES.map(({ f, l }, k) => (
-        <Line key={`${f.id}-${k}`} ref={(x: any) => { if (x) { x.userData = { feeder: f.id, color: f.color }; lines.current[k] = x } }} points={l.map((p) => V3(p, 14))} color={f.color} lineWidth={1.6} dashed dashSize={10} gapSize={6} />
+        <Line key={`${f.id}-${k}`} ref={(x: any) => { if (x) { x.userData = { feeder: f.id, color: f.color }; lines.current[k] = x } }} points={l.map((p) => V3(p, 9))} color={f.color} lineWidth={1.4} dashed dashSize={8} gapSize={5} />
       ))}
     </group>
   )
@@ -740,6 +766,7 @@ export default function Twin3D() {
         <Buildings />
         <Streetlights />
         <TrafficSignals />
+        <MappedWater />
         <Drainage />
         <Floods />
         <WaterNet />
@@ -756,7 +783,7 @@ export default function Twin3D() {
       <div className="pin-label pin-float" ref={(el) => { label.el = el }} style={{ display: 'none' }} />
       <div className="twin-note">
         <b>3D twin</b>
-        <span>Real streets and building footprints from OpenStreetMap; heights from mapped floor counts where known, otherwise estimated. Utility networks are schematic. Water levels exaggerated ×{WATER_EXAG} vertically. Drag to orbit, right-drag to pan, scroll to zoom.</span>
+        <span>Streets, buildings, streams, river, substation and HV towers from OpenStreetMap. Cable and pipe routes are modelled along streets. Water levels exaggerated ×{WATER_EXAG} vertically. Drag to orbit, right-drag to pan, scroll to zoom.</span>
       </div>
     </div>
   )
