@@ -4,6 +4,7 @@ import { currentRecord, STEPS } from '../lib/scenarioTracker'
 import { MODEL_VERSION, activeAlerts } from '../engine/model'
 import { REACHES, FLOOD_CELLS } from '../engine/city'
 import { fmtClock, fmtDate } from '../lib/format'
+import { generatePdf } from './Reports'
 
 function download(name: string, text: string, type: string) {
   const a = document.createElement('a')
@@ -72,7 +73,7 @@ export default function ReportModal() {
         <footer>
           <button className="btn" onClick={() => download('rainfall-scenario-report.md', md, 'text/markdown')}><Download size={14} /> Markdown</button>
           <button className="btn" onClick={() => download('rainfall-scenario-results.csv', csv, 'text/csv')}><Download size={14} /> CSV</button>
-          <button className="btn" onClick={() => window.print()}>Print / PDF</button>
+          <button className="btn primary" onClick={() => generatePdf('rain')}><Download size={14} /> PDF report</button>
         </footer>
       </div>
     </div>

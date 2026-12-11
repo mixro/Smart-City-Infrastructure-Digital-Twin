@@ -4,10 +4,13 @@ import { History } from '../engine/history'
 import { historyKeys, valueOf } from '../engine/telemetry'
 import { resetTracker, track } from '../lib/scenarioTracker'
 import { resetVehicles } from '../lib/vehicles'
+import { autoIncidents } from '../lib/autoIncidents'
+import { useOps } from './ops'
+import { SNAPSHOT_EVERY_S, clearSnapshots, recordSnapshot, snapshotAt, snapshotRange, truncateSnapshots } from '../lib/snapshots'
 
 export type View = 'map' | '3d'
-export type Page = 'overview' | 'electrical' | 'water' | 'drainage' | 'transport' | 'environment' | 'simlab' | 'alarms' | 'sources'
-export type LayerId = 'basemap' | 'zones' | 'catchments' | 'flood' | 'roads' | 'vehicles' | 'drainage' | 'water' | 'power' | 'assets' | 'corridor'
+export type Page = 'overview' | 'electrical' | 'water' | 'drainage' | 'transport' | 'environment' | 'waste' | 'buildings' | 'simlab' | 'alarms' | 'incidents' | 'reports' | 'sources'
+export type LayerId = 'waste' | 'incidents' | 'basemap' | 'zones' | 'catchments' | 'flood' | 'roads' | 'vehicles' | 'drainage' | 'water' | 'power' | 'assets' | 'corridor'
 
 export const SPEEDS = [1, 10, 60, 300] as const
 
@@ -24,16 +27,18 @@ function freshWorld(): { world: World; history: History } {
   const world = createWorld(start)
   const history = new History(historyKeys(), 720)
   advance(world, 600) // settle state before recording history
+  clearSnapshots()
+  world.events = []
+  pushEvent(world, 'info', 'system', 'Simulation started: all values are simulated demonstration data')
   for (let s = 0; s < WARMUP_S; s += SAMPLE_EVERY_S) {
     advance(world, SAMPLE_EVERY_S)
     history.push(world.t, (k) => valueOf(world, k))
+    if ((s + SAMPLE_EVERY_S) % SNAPSHOT_EVERY_S === 0) recordSnapshot(world)
   }
-  world.events = []
-  pushEvent(world, 'info', 'system', 'Simulation started: all values are simulated demonstration data')
   return { world, history }
 }
 
-export type Selection = { kind: 'asset' | 'road' | 'flood'; id: string } | null
+export type Selection = { kind: 'asset' | 'road' | 'flood' | 'incident' | 'wo'; id: string } | null
 
 interface SimState {
   world: World
@@ -48,6 +53,19 @@ interface SimState {
   basemap: 'loading' | 'ok' | 'fallback'
   focusParam: string | null
   reportOpen: boolean
+  pickRoads: boolean
+  /** Playback: null = live; otherwise the sim time being viewed. */
+  playbackT: number | null
+  playbackPlaying: boolean
+  startPlayback: (t: number) => void
+  setPlaybackPlaying: (v: boolean) => void
+  stepPlayback: (deltaS: number) => void
+  exitPlayback: () => void
+  resumeFromPlayback: () => void
+  setPickRoads: (v: boolean) => void
+  toggleRoadClosure: (id: string) => void
+  clearRoadClosures: () => void
+  setRoute: (from: string, to: string) => void
   setRunning: (r: boolean) => void
   setSpeed: (s: number) => void
   setView: (v: View) => void
@@ -78,10 +96,56 @@ export const useSim = create<SimState>((set, get) => ({
   view: 'map',
   page: 'overview',
   selection: null,
-  layers: { basemap: true, zones: false, catchments: false, flood: true, roads: true, vehicles: true, drainage: true, water: true, power: true, assets: true, corridor: true },
+  layers: { waste: true, incidents: true, basemap: true, zones: false, catchments: false, flood: true, roads: true, vehicles: true, drainage: true, water: true, power: true, assets: true, corridor: true },
   basemap: 'loading',
   focusParam: null,
   reportOpen: false,
+  pickRoads: false,
+  playbackT: null,
+  playbackPlaying: false,
+  startPlayback: (t) => {
+    const r = snapshotRange()
+    if (!r) return
+    set({ playbackT: Math.max(r[0], Math.min(t, get().world.t)), playbackPlaying: false, pickRoads: false })
+  },
+  setPlaybackPlaying: (playbackPlaying) => set({ playbackPlaying }),
+  stepPlayback: (d) => {
+    const t = get().playbackT
+    if (t == null) return
+    const r = snapshotRange()!
+    const nt = Math.max(r[0], t + d * 1000)
+    if (nt >= get().world.t) set({ playbackT: null, playbackPlaying: false })
+    else set({ playbackT: nt })
+  },
+  exitPlayback: () => set({ playbackT: null, playbackPlaying: false }),
+  resumeFromPlayback: () => {
+    const t = get().playbackT
+    if (t == null) return
+    const snap = snapshotAt(t)
+    if (!snap) return
+    const w = structuredClone(snap)
+    truncateSnapshots(w.t)
+    get().history.truncateAfter(w.t)
+    pushEvent(w, 'info', 'system', 'Live simulation resumed from a recorded state (later history discarded)')
+    resetTracker()
+    set({ world: w, playbackT: null, playbackPlaying: false, tick: get().tick + 1 })
+  },
+  setPickRoads: (pickRoads) => set({ pickRoads }),
+  toggleRoadClosure: (id) => {
+    const w = get().world
+    const closed = !w.inputs.roadClosures[id]
+    if (closed) w.inputs.roadClosures[id] = true
+    else delete w.inputs.roadClosures[id]
+    pushEvent(w, closed ? 'medium' : 'info', 'transport', closed ? `Road ${id} closed (scenario); traffic rerouting` : `Road ${id} reopened (scenario)`, id)
+    set({ tick: get().tick + 1 })
+  },
+  clearRoadClosures: () => {
+    const w = get().world
+    if (Object.keys(w.inputs.roadClosures).length) pushEvent(w, 'info', 'transport', 'All scenario road closures cleared')
+    w.inputs.roadClosures = {}
+    set({ tick: get().tick + 1 })
+  },
+  setRoute: (from, to) => { get().world.inputs.route = { from, to }; set({ tick: get().tick + 1 }) },
   setRunning: (running) => set({ running }),
   setSpeed: (speed) => set({ speed }),
   setView: (view) => set({ view }),
@@ -113,7 +177,7 @@ export const useSim = create<SimState>((set, get) => ({
   },
   setTrafficDemand: (v) => { get().world.inputs.trafficDemand = v; set({ tick: get().tick + 1 }) },
   acknowledge: (id) => { const a = get().world.alerts[id]; if (a) a.acknowledged = true; set({ tick: get().tick + 1 }) },
-  reset: () => { resetTracker(); resetVehicles(); const f = freshWorld(); set({ world: f.world, history: f.history, tick: get().tick + 1, selection: null }) },
+  reset: () => { resetTracker(); useOps.getState().clearAll(); resetVehicles(); const f = freshWorld(); set({ world: f.world, history: f.history, tick: get().tick + 1, selection: null, playbackT: null, playbackPlaying: false }) },
   bump: () => set({ tick: get().tick + 1 }),
 }))
 
@@ -125,6 +189,7 @@ export function startLoop() {
   let last = performance.now()
   let sinceUi = 0
   let sampleAcc = 0
+  let snapAcc = 0
   const frame = (now: number) => {
     const realDt = Math.min(0.25, (now - last) / 1000)
     last = now
@@ -140,9 +205,16 @@ export function startLoop() {
         track(w, chunk)
         sampleAcc += chunk
         rem -= chunk
-        if (sampleAcc >= SAMPLE_EVERY_S - 1e-6) { sampleAcc = 0; s.history.push(w.t, (k) => valueOf(w, k)) }
+        if (sampleAcc >= SAMPLE_EVERY_S - 1e-6) {
+          sampleAcc = 0
+          s.history.push(w.t, (k) => valueOf(w, k))
+          snapAcc += SAMPLE_EVERY_S
+          if (snapAcc >= SNAPSHOT_EVERY_S) { snapAcc = 0; recordSnapshot(w) }
+        }
       }
     }
+    if (s.running) autoIncidents(s.world)
+    if (s.playbackT != null && s.playbackPlaying) s.stepPlayback(realDt * s.speed)
     sinceUi += realDt
     if (sinceUi > 0.2) { sinceUi = 0; s.bump() }
     requestAnimationFrame(frame)
@@ -150,8 +222,18 @@ export function startLoop() {
   requestAnimationFrame(frame)
 }
 
-/** Subscribe a component to the UI tick and return the world. */
+/** The world being displayed: a recorded snapshot during playback, otherwise the live world. */
+export function viewWorld(): World {
+  const s = useSim.getState()
+  return s.playbackT != null ? snapshotAt(s.playbackT) ?? s.world : s.world
+}
+
+/** Subscribe a component to the UI tick and return the displayed world. */
 export function useWorld(): World {
   useSim((s) => s.tick)
-  return useSim.getState().world
+  useSim((s) => s.playbackT)
+  return viewWorld()
 }
+
+// expose the store for debugging and automated browser checks in development builds
+if (import.meta.env.DEV) (window as unknown as { __sim: typeof useSim }).__sim = useSim

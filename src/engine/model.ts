@@ -8,8 +8,9 @@
  */
 import {
   CATCHMENTS, CORRIDOR, ENV_STATIONS, FEEDERS, FLOOD_CELLS, RAIN_GAUGES, REACHES, RESERVOIR, ROADS, ROAD_BY_ID,
-  TRAFFIC_COUNTERS, TRANSFORMERS, WATER_ZONES, type RoadSeg,
+  TRAFFIC_COUNTERS, TRANSFORMERS, WATER_ZONES, FACILITIES, type RoadSeg,
 } from './city'
+import { createWaste, stepWaste, type WasteState } from './waste'
 import {
   bprTravelTime, channelDepth, congestionLevel, energyKWh, energyPerM3, firstOrder, floodCapacityFactor, headToKPa,
   lineCurrent3ph, pumpPowerKW, quadraticHeadLoss, rainCapacityFactor, rationalRunoff, shortestPath, topOilRise,
@@ -38,11 +39,14 @@ export interface Inputs {
   feederTrip: Record<string, boolean>
   pumpFault: Record<string, boolean>
   trafficDemand: number // multiplier, 1 = baseline
+  roadClosures: Record<string, boolean> // scenario road closures by segment id
+  route: { from: string; to: string } // route comparison end points
 }
 
 export interface TxState { S: number; P: number; I: number; loading: number; oilTemp: number; energized: boolean; reason: string | null; energyKWh: number; isoTimer: number; lightsOn: boolean }
-export interface SegState { flow: number; cap: number; vc: number; speed: number; tt: number; level: CongestionLevel; depth: number }
+export interface SegState { flow: number; cap: number; vc: number; speed: number; tt: number; level: CongestionLevel; depth: number; closure: 'flood' | 'scenario' | null }
 export interface PumpState { running: boolean; pumpsOn: number; flowLs: number; kW: number; kWhPerM3: number; status: 'running' | 'stopped' | 'fault' | 'no supply'; energyKWh: number }
+export interface FacilityState { kW: number; supply: 'grid' | 'backup' | 'none'; waterLs: number; waterOk: boolean; energyKWh: number; eui: number }
 export interface SimEvent { id: number; t: number; severity: Severity; dept: string; text: string; assetId?: string }
 
 export interface World {
@@ -64,9 +68,11 @@ export interface World {
   reservoir: { volume: number; levelPct: number; levelM: number }
   zones: Record<string, { demand: number; served: number; pressure: number }>
   segs: Record<string, SegState>
-  corridor: { baseMin: number; nowMin: number; path: string[]; basePath: string[] }
+  corridor: { baseMin: number; nowMin: number; path: string[]; basePath: string[]; from: string; to: string; baseKm: number; nowKm: number; affectedNodes: string[] }
   counters: Record<string, { flow: number; speed: number }>
   env: Record<string, { temp: number; rh: number; pm25: number; noise: number; wind: number; windDir: number }>
+  waste: WasteState
+  facilities: Record<string, FacilityState>
   alerts: Record<string, Alert>
   events: SimEvent[]
   eventSeq: number
@@ -84,6 +90,8 @@ export function defaultInputs(): Inputs {
     feederTrip: { F1: false, F2: false, F3: false },
     pumpFault: { 'PS-01': false, 'PS-02': false },
     trafficDemand: 1,
+    roadClosures: {},
+    route: { from: CORRIDOR.from, to: CORRIDOR.to },
   }
 }
 
@@ -101,10 +109,12 @@ export function createWorld(startT: number, seed = 20261210): World {
     ps02: { running: true, pumpsOn: 1, flowLs: 0, kW: 0, kWhPerM3: 0, status: 'running', energyKWh: 0 },
     reservoir: { volume: RESERVOIR.capacityM3 * 0.62, levelPct: 62, levelM: RESERVOIR.depthM * 0.62 },
     zones: Object.fromEntries(WATER_ZONES.map((z) => [z.id, { demand: 0, served: 0, pressure: 300 }])),
-    segs: Object.fromEntries(ROADS.map((s) => [s.id, { flow: 0, cap: s.capacity, vc: 0, speed: s.freeSpeed, tt: 0, level: 'free' as CongestionLevel, depth: 0 }])),
-    corridor: { baseMin: 0, nowMin: 0, path: [], basePath: [] },
+    segs: Object.fromEntries(ROADS.map((s) => [s.id, { flow: 0, cap: s.capacity, vc: 0, speed: s.freeSpeed, tt: 0, level: 'free' as CongestionLevel, depth: 0, closure: null }])),
+    corridor: { baseMin: 0, nowMin: 0, path: [], basePath: [], from: CORRIDOR.from, to: CORRIDOR.to, baseKm: 0, nowKm: 0, affectedNodes: [] },
     counters: {},
     env: Object.fromEntries(ENV_STATIONS.map((e) => [e.id, { temp: 27, rh: 70, pm25: 20, noise: 60, wind: 4, windDir: 120 }])),
+    waste: createWaste(),
+    facilities: Object.fromEntries(FACILITIES.map((f) => [f.id, { kW: 0, supply: 'grid' as const, waterLs: 0, waterOk: true, energyKWh: 0, eui: 0 }])),
     alerts: {}, events: [], eventSeq: 0, stepCount: 0,
   }
   return w
@@ -148,6 +158,10 @@ export function step(w: World, dt: number) {
   stepWater(w, dt, h)
   stepTraffic(w, dt, h)
   stepEnvironment(w, dt, h)
+  stepFacilities(w, dt, h)
+  const prevDay = Math.floor((t - dt * 1000 + TZ_OFFSET_H * 3600_000) / 86400_000)
+  if (Math.floor((t + TZ_OFFSET_H * 3600_000) / 86400_000) !== prevDay) w.waste.tonnesToday = 0
+  stepWaste(w.waste, dt, h, t, (id) => w.segs[id].tt, (id) => w.segs[id].speed, (text, id) => pushEvent(w, 'info', 'waste', text, id))
   evaluateAlerts(w)
 }
 
@@ -241,6 +255,7 @@ function stepElectrical(w: World, dt: number, h: number) {
       kva += st.lightsOn ? (def.lights * 0.15) / 0.95 : 0
       if (id === 'TX-01') kva += w.ps01.kW / 0.88
       if (id === 'TX-04') kva += w.ps02.kW / 0.88
+      for (const f of FACILITIES) if (f.tx === id && w.facilities[f.id].supply === 'grid') kva += w.facilities[f.id].kW / 0.9
       if (!st.energized) kva = 0
       const pf = def.profile === 'residential' ? 0.92 : 0.88
       st.S = kva
@@ -342,7 +357,9 @@ function stepTraffic(w: World, dt: number, h: number) {
   for (const s of ROADS) {
     const st = w.segs[s.id]
     st.depth = s.floodCell ? w.flood[s.floodCell].depth : 0
-    st.cap = s.capacity * rainF * floodCapacityFactor(st.depth)
+    const userClosed = !!w.inputs.roadClosures[s.id]
+    st.cap = userClosed ? 0 : s.capacity * rainF * floodCapacityFactor(st.depth)
+    st.closure = userClosed ? 'scenario' : st.cap <= 0 ? 'flood' : null
     const noise = 1 + ou(w, `rd-${s.id}`, dt, 420, 0.07)
     const demand = s.capacity * DEMAND_RATIO[s.cls] * prof * noise * 0.62
     if (st.cap <= 0) {
@@ -368,20 +385,29 @@ function stepTraffic(w: World, dt: number, h: number) {
     st.level = congestionLevel(st.vc, closed)
   }
   // corridor route analysis every simulated minute (keeps graph search out of every step)
-  if (w.stepCount % Math.max(1, Math.round(60 / dt)) === 0 || w.corridor.basePath.length === 0) {
-    const edges = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b }))
-    const now = shortestPath(edges, CORRIDOR.from, CORRIDOR.to, (id) => w.segs[id].tt)
-    const base = shortestPath(edges, CORRIDOR.from, CORRIDOR.to, (id) => {
-      const s = ROAD_BY_ID.get(id)!
-      const st = w.segs[id]
-      return bprTravelTime((s.length / 1000 / s.freeSpeed) * 60, Math.min(st.flow || s.capacity * 0.5, s.capacity), s.capacity)
-    })
-    w.corridor = { nowMin: now.cost, path: now.edges, baseMin: base.cost, basePath: base.edges }
-  }
+  const routeChanged = w.corridor.from !== w.inputs.route.from || w.corridor.to !== w.inputs.route.to
+  if (routeChanged || w.stepCount % Math.max(1, Math.round(60 / dt)) === 0 || w.corridor.basePath.length === 0) computeRoutes(w)
   for (const c of TRAFFIC_COUNTERS) {
     const st = w.segs[c.seg]
     w.counters[c.id] = { flow: st.flow, speed: st.speed }
   }
+}
+
+/** Route comparison: current network (closures, flooding, congestion) vs a no-closure baseline at today's demand. */
+export function computeRoutes(w: World) {
+  const { from, to } = w.inputs.route
+  const edges = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b }))
+  const now = shortestPath(edges, from, to, (id) => w.segs[id].tt)
+  const base = shortestPath(edges, from, to, (id) => {
+    const s = ROAD_BY_ID.get(id)!
+    const st = w.segs[id]
+    return bprTravelTime((s.length / 1000 / s.freeSpeed) * 60, Math.min(st.flow || s.capacity * 0.5, s.capacity), s.capacity)
+  })
+  const km = (ids: string[]) => ids.reduce((a, id) => a + ROAD_BY_ID.get(id)!.length, 0) / 1000
+  // intersections at either end of a closed segment
+  const affected = new Set<string>()
+  for (const s of ROADS) if (w.segs[s.id].cap <= 0) { affected.add(s.a); affected.add(s.b) }
+  w.corridor = { nowMin: now.cost, path: now.edges, baseMin: base.cost, basePath: base.edges, from, to, baseKm: km(base.edges), nowKm: km(now.edges), affectedNodes: [...affected] }
 }
 
 function stepEnvironment(w: World, dt: number, h: number) {
@@ -396,6 +422,35 @@ function stepEnvironment(w: World, dt: number, h: number) {
     s.noise = 42 + 10 * Math.log10(seg.flow + 10) * 0.95 + (w.rain.intensity > 20 ? 4 : 0) + ou(w, `n-${e.id}`, dt, 60, 0.8)
     s.wind = Math.max(0.3, 4.2 + 1.6 * Math.sin(((h - 15) / 24) * 2 * Math.PI) + w.rain.intensity * 0.05 + ou(w, 'wind', dt, 600, 0.6))
     s.windDir = (110 + ou(w, 'wdir', dt, 1800, 20) + 360) % 360
+  }
+}
+
+const FACILITY_PROFILE: Record<string, (h: number) => number> = {
+  hospital: (h) => 0.72 + 0.28 * Math.exp(-((h - 11) ** 2) / 18),
+  office: (h) => (h >= 7.5 && h < 17.5 ? 0.85 : 0.18),
+  school: (h) => (h >= 7 && h < 15 ? 0.9 : 0.08),
+  market: (h) => (h >= 6 && h < 19 ? 0.65 + 0.35 * Math.exp(-((h - 11) ** 2) / 10) : 0.12),
+  terminal: (h) => (h >= 5 && h < 22 ? 0.75 : 0.3),
+}
+
+/** Public facilities depend on their transformer (power) and water service zone (pressure). */
+function stepFacilities(w: World, dt: number, h: number) {
+  for (const f of FACILITIES) {
+    const st = w.facilities[f.id]
+    const wasSupply = st.supply
+    const gridOn = w.tx[f.tx].energized
+    st.supply = gridOn ? 'grid' : f.backup ? 'backup' : 'none'
+    if (wasSupply !== st.supply) {
+      const sev = st.supply === 'grid' ? 'info' : st.supply === 'backup' ? 'high' : 'critical'
+      pushEvent(w, sev, 'buildings', st.supply === 'grid' ? `${f.id} back on grid supply` : st.supply === 'backup' ? `${f.id} running on backup generator (${f.tx} out)` : `${f.id} without power (${f.tx} out, no backup recorded)`, f.id)
+    }
+    const prof = FACILITY_PROFILE[f.profile](h)
+    st.kW = st.supply === 'none' ? 0 : f.peakKW * prof * (st.supply === 'backup' ? 0.7 : 1) * (1 + ou(w, `fac-${f.id}`, dt, 600, 0.04))
+    st.energyKWh += energyKWh(st.kW, dt)
+    st.eui = st.kW / f.areaM2 * 1000 // W/m²
+    const p = w.zones[f.zone].pressure
+    st.waterOk = p >= 150
+    st.waterLs = f.waterLs * prof * (st.waterOk ? 1 : Math.max(0.1, p / 150))
   }
 }
 
@@ -414,8 +469,17 @@ function alertInputs(w: World): [string, string, number][] {
   out.push(['pump-fault', 'PS-01', w.ps01.status === 'fault' || w.ps01.status === 'no supply' ? 0 : 1])
   out.push(['pump-fault', 'PS-02', w.ps02.running ? 1 : 0])
   for (const id in w.env) out.push(['pm25-high', id, w.env[id].pm25])
-  for (const s of ROADS) if (s.cls !== 'local' || s.floodCell) out.push(['road-closed', s.id, w.segs[s.id].cap <= 0 ? 1 : 0])
+  for (const s of ROADS) {
+    const c = w.segs[s.id].closure
+    if (s.cls !== 'local' || s.floodCell) out.push(['road-closed', s.id, c === 'flood' ? 1 : 0])
+    out.push(['road-closed-scenario', s.id, c === 'scenario' ? 1 : 0])
+  }
   for (const id in w.gauges) out.push(['data-stale', id, w.gauges[id].stale ? 1 : 0])
+  for (const id in w.waste.bins) out.push(['bin-overflow', id, w.waste.bins[id].fill])
+  for (const id in w.facilities) {
+    const f = w.facilities[id]
+    out.push(['facility-backup', id, f.supply === 'backup' ? 1 : 0], ['facility-no-power', id, f.supply === 'none' ? 1 : 0], ['facility-low-water', id, f.waterOk ? 0 : 1])
+  }
   return out
 }
 
@@ -447,6 +511,8 @@ export function deptForRule(ruleId: string): string {
   if (ruleId.startsWith('reach') || ruleId.startsWith('flood') || ruleId === 'data-stale') return 'drainage'
   if (ruleId.startsWith('zone') || ruleId.startsWith('res') || ruleId.startsWith('pump')) return 'water'
   if (ruleId.startsWith('road')) return 'transport'
+  if (ruleId.startsWith('bin')) return 'waste'
+  if (ruleId.startsWith('facility')) return 'buildings'
   return 'environment'
 }
 

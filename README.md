@@ -10,8 +10,9 @@ A frontend-only digital twin demonstration for a **Dar es Salaam reference zone*
 - **2D map (MapLibre GL)** over an OpenStreetMap basemap: roads coloured by modelled congestion, animated vehicles, 11 kV feeders, water mains and stormwater channels with animated flow, flood-prone cells, service zones, catchments, and clickable asset markers. Layers can be toggled.
 - **3D twin (Three.js / React Three Fiber)**: procedural building massing with night-time window lighting, roads, channels with rising water, flood water planes, reservoir level, spinning pumps, energised/de-energised transformers, streetlights that go dark during outages, moving vehicles and rain.
 - **Asset panel**: status, condition, data mode, source, schematic location, live telemetry with unit, timestamp, data mode (SIM/CALC), quality and formula, trend chart, engineering attributes, related assets, alarms.
-- **Department dashboards**: electrical, water, drainage, transport and environment trends and asset tables.
-- **Simulation Lab**: heavy rainfall cross-department scenario with a live cascade tracker and report export (Markdown, CSV, print), feeder outage, pump failure and traffic demand controls.
+- **Department dashboards**: electrical, water, drainage, transport, environment, waste, and buildings & facilities trends and asset tables.
+- **Incidents and work orders** with workflow and audit timeline, **time playback** of recorded states, and **PDF reports**.
+- **Simulation Lab**: heavy rainfall cross-department scenario with a live cascade tracker and report export (Markdown, CSV, print), feeder outage, pump failure, road closure with route comparison, and traffic demand controls.
 - **Alarms**: threshold rules with hysteresis, acknowledgement, event log.
 
 ## Correlated simulation
@@ -22,6 +23,8 @@ One shared clock drives every department (`src/engine/model.ts`), so causes prop
 rainfall → catchment runoff (rational method) → channel flow → overtopping → flood depth
    → road capacity loss → traffic diversion and longer trips
    → TX-04 isolated (flood at plinth) → booster PS-02 stops → zone B low pressure
+                                      → hospital on backup generator, facility water degraded
+   → waste vehicles slowed or rerouted by closed roads
 ```
 
 The engine is deterministic for the same seed, start time, inputs and model version. Engineering calculations live in tested modules (`src/engine/engineering.ts`), not in UI components.
@@ -63,11 +66,11 @@ src/
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Shell, 2D map + layers, 3D twin, asset panel, simulated telemetry, department dashboards, alarms and timeline, heavy rainfall scenario with report, feeder outage and pump failure | Done |
-| 2 | Road closure and rerouting scenario | Planned |
-| 3 | Time playback (scrub back through recorded history) | Planned |
-| 4 | Incidents and work orders on the map | Planned |
-| 5 | PDF report export | Planned |
-| 6 | Waste, buildings and public facilities modules | Planned |
+| 2 | Road closure and rerouting scenario: close roads on the map or 3D view, compare routes between named points against a no-closure baseline, affected intersections, barriers in 3D | Done |
+| 3 | Time playback: click the timeline to view any recorded state (2-minute snapshots, about 6.5 h), step and play through it, return to live, or resume the live simulation from that moment | Done |
+| 4 | Incidents and work orders: auto-created from critical alarms or reported from any asset, full status workflow with audit timeline, team assignment, work orders with priority/due time/findings/completion notes, separate authorised condition review, markers on the map and beacons in 3D | Done |
+| 5 | PDF report export (jsPDF, generated in the browser): city infrastructure overview, heavy rainfall scenario and data-quality reports, each with period, scope, sources, data modes, methods, charts and SIMULATED marking on every page | Done |
+| 6 | Waste module (bins filling over the day, demand-driven collection rounds on the road graph that slow or divert with congestion, closures and flooding, transfer station tonnage) and buildings & public facilities (hospital, school, market, office, terminal with power and water dependencies, backup generators, alarms), with map, 3D and dashboard views | Done |
 
 ## Limitations
 

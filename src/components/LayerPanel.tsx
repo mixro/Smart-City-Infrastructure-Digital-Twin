@@ -14,6 +14,8 @@ const ROWS: { id: LayerId; label: string; swatch: string }[] = [
   { id: 'zones', label: 'Water service zones', swatch: '#0ea5e9' },
   { id: 'catchments', label: 'Drainage catchments', swatch: '#14b8a6' },
   { id: 'assets', label: 'Asset markers', swatch: '#cbd5e1' },
+  { id: 'incidents', label: 'Incidents & work orders', swatch: '#f97316' },
+  { id: 'waste', label: 'Waste vehicle routes', swatch: '#a3e635' },
   { id: 'basemap', label: 'Basemap (OpenStreetMap)', swatch: '#334155' },
 ]
 

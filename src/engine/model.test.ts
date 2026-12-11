@@ -135,3 +135,64 @@ describe('history ring buffer', () => {
     expect(h.get('k')).toEqual([[3, 30], [4, 40], [5, 50]])
   })
 })
+
+describe('road closure scenario', () => {
+  it('closing a segment on the best route reroutes and lengthens the trip', () => {
+    const w = createWorld(START)
+    advance(w, 900)
+    const before = w.corridor.nowMin
+    const victim = w.corridor.path[2]
+    w.inputs.roadClosures[victim] = true
+    advance(w, 60)
+    expect(w.segs[victim].closure).toBe('scenario')
+    expect(w.segs[victim].level).toBe('closed')
+    expect(w.corridor.path).not.toContain(victim)
+    expect(w.corridor.nowMin).toBeGreaterThan(before)
+    expect(w.corridor.affectedNodes.length).toBe(2)
+    expect(activeAlerts(w).some((a) => a.ruleId === 'road-closed-scenario' && a.assetId === victim)).toBe(true)
+    delete w.inputs.roadClosures[victim]
+    advance(w, 60)
+    expect(w.segs[victim].closure).toBe(null)
+    expect(activeAlerts(w).some((a) => a.assetId === victim)).toBe(false)
+  })
+
+  it('route end points are configurable', () => {
+    const w = createWorld(START)
+    w.inputs.route = { from: 'N3_0', to: 'N3_6' }
+    advance(w, 60)
+    expect(w.corridor.from).toBe('N3_0')
+    expect(w.corridor.nowKm).toBeCloseTo(1.8, 6)
+  })
+})
+
+describe('waste and facilities', () => {
+  it('vehicles leave the depot in shift, collect bins and unload, with conserved tonnage', () => {
+    const w = createWorld(START) // 06:00 EAT
+    advance(w, 6 * 3600)
+    const v = w.waste.vehicles['WV-01']
+    expect(v.distanceKm).toBeGreaterThan(1)
+    const collected = Object.values(w.waste.bins).some((b) => b.lastCollected !== null)
+    expect(collected).toBe(true)
+    const carried = Object.values(w.waste.vehicles).reduce((a, x) => a + x.loadT, 0)
+    expect(w.waste.tonnesToday + carried).toBeGreaterThan(0.5)
+  })
+
+  it('bins keep filling overnight when vehicles are off shift', () => {
+    const w = createWorld(Date.UTC(2026, 11, 10, 17)) // 20:00 EAT
+    const before = w.waste.bins['CP-08'].fill
+    advance(w, 3 * 3600)
+    expect(w.waste.bins['CP-08'].fill).toBeGreaterThan(before)
+    expect(w.waste.vehicles['WV-01'].distanceKm).toBe(0)
+  })
+
+  it('a feeder trip puts the hospital on backup and leaves the school without power', () => {
+    const w = createWorld(START)
+    advance(w, 600)
+    w.inputs.feederTrip.F2 = true
+    advance(w, 60)
+    expect(w.facilities['BLD-HOSP'].supply).toBe('backup')
+    expect(w.facilities['BLD-SCH'].supply).toBe('none')
+    expect(w.facilities['BLD-SCH'].kW).toBe(0)
+    expect(activeAlerts(w).some((a) => a.ruleId === 'facility-no-power' && a.assetId === 'BLD-SCH')).toBe(true)
+  })
+})

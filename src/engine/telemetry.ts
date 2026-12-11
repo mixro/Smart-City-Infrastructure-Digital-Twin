@@ -3,7 +3,8 @@
  * as required by the data-provenance rules. In this frontend-only build all values are 'simulated'
  * (or 'calculated' when derived from simulated inputs by a documented formula).
  */
-import { ASSET_BY_ID, REACHES, ROAD_BY_ID, TRANSFORMERS } from './city'
+import { ASSET_BY_ID, COLLECTION_POINTS, FACILITIES, REACHES, ROAD_BY_ID, TRANSFORMERS, WASTE_VEHICLES } from './city'
+import { routeCompletion } from './waste'
 import { MODEL_VERSION, type World } from './model'
 import type { DataMode } from './city'
 
@@ -120,6 +121,35 @@ export function readingsFor(w: World, id: string): Reading[] {
       r(w, id, 'wind', 'Wind speed', e.wind, 'm/s', { decimals: 1 }),
     ]
   }
+  if (id.startsWith('CP-')) {
+    const b = w.waste.bins[id]
+    return [
+      r(w, id, 'fill', 'Bin fill level', b.fill, '%', { decimals: 0 }),
+      r(w, id, 'last', 'Last collected', b.lastCollected ? new Date(b.lastCollected + 3 * 3600_000).toISOString().slice(11, 16) + ' EAT' : 'Not this session', ''),
+    ]
+  }
+  if (id === 'TS-01') return [r(w, id, 'tonnes', 'Received today', w.waste.tonnesToday, 't', { decimals: 1, mode: 'calculated' })]
+  if (id.startsWith('WV-')) {
+    const v = w.waste.vehicles[id]
+    return [
+      r(w, id, 'status', 'Status', v.status === 'driving' ? `Driving to ${v.target}` : v.status === 'collecting' ? `Collecting at ${v.target}` : v.status === 'unloading' ? 'Unloading at TS-01' : v.status === 'blocked' ? `Blocked (no open route to ${v.target})` : 'Idle at depot', ''),
+      r(w, id, 'speed', 'Speed', v.speed, 'km/h', { decimals: 0 }),
+      r(w, id, 'load', 'Load carried', v.loadT, 't', { decimals: 2 }),
+      r(w, id, 'completion', 'Route completion', routeCompletion(w.waste, id), '%', { decimals: 0, mode: 'calculated' }),
+      r(w, id, 'distance', 'Distance today', v.distanceKm, 'km', { decimals: 1 }),
+      r(w, id, 'fuel', 'Fuel used (est.)', v.fuelL, 'L', { decimals: 1, mode: 'calculated', formula: '0.38 L/km × distance' }),
+    ]
+  }
+  if (id.startsWith('BLD-')) {
+    const f = w.facilities[id]
+    return [
+      r(w, id, 'status', 'Power supply', f.supply === 'grid' ? 'Grid' : f.supply === 'backup' ? 'Backup generator' : 'No power', ''),
+      r(w, id, 'kW', 'Electrical demand', f.kW, 'kW', { decimals: 0 }),
+      r(w, id, 'eui', 'Power intensity', f.eui, 'W/m²', { decimals: 1, mode: 'calculated', formula: 'demand / floor area' }),
+      r(w, id, 'water', 'Water use', f.waterLs, 'L/s', { decimals: 2 }),
+      r(w, id, 'energy', 'Energy since start', f.energyKWh, 'kWh', { decimals: 0, mode: 'calculated', formula: 'E = Σ P·Δt' }),
+    ]
+  }
   const seg = ROAD_BY_ID.get(id)
   if (seg) {
     const s = w.segs[id]
@@ -149,6 +179,10 @@ export function historyKeys(): string[] {
   for (const g of ['RG-01', 'RG-02']) add(g, 'intensity', 'accum')
   for (const c of ['TC-01', 'TC-02', 'TC-03', 'TC-04']) add(c, 'flow', 'speed')
   for (const e of ['ENV-01', 'ENV-02', 'ENV-03']) add(e, 'pm25', 'temp', 'rh', 'noise', 'wind')
+  for (const c of COLLECTION_POINTS) add(c.id, 'fill')
+  add('TS-01', 'tonnes')
+  for (const v of WASTE_VEHICLES) add(v.id, 'speed', 'load', 'completion', 'distance', 'fuel')
+  for (const f of FACILITIES) add(f.id, 'kW', 'eui', 'water', 'energy')
   return keys
 }
 

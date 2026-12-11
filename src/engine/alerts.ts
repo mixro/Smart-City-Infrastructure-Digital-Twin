@@ -47,7 +47,12 @@ export const RULES: AlertRule[] = [
   { id: 'res-level-low', title: 'Reservoir level low', param: 'levelPct', unit: '%', severity: 'medium', direction: 'below', raise: 20, clear: 25 },
   { id: 'pump-fault', title: 'Pump station not running (fault / no supply)', param: 'available', unit: '', severity: 'high', direction: 'below', raise: 0, clear: 0.5 },
   { id: 'pm25-high', title: 'PM2.5 above guideline', param: 'pm25', unit: 'µg/m³', severity: 'low', direction: 'above', raise: 35, clear: 30 },
+  { id: 'road-closed-scenario', title: 'Road closed (scenario)', param: 'closed', unit: '', severity: 'medium', direction: 'above', raise: 1, clear: 0.5 },
   { id: 'road-closed', title: 'Road impassable (flooding)', param: 'closed', unit: '', severity: 'high', direction: 'above', raise: 1, clear: 0.5 },
+  { id: 'bin-overflow', title: 'Collection point overflowing', param: 'fill', unit: '%', severity: 'medium', direction: 'above', raise: 100, clear: 90 },
+  { id: 'facility-backup', title: 'Facility on backup generator', param: 'backup', unit: '', severity: 'high', direction: 'above', raise: 1, clear: 0.5 },
+  { id: 'facility-no-power', title: 'Facility without power', param: 'noPower', unit: '', severity: 'critical', direction: 'above', raise: 1, clear: 0.5 },
+  { id: 'facility-low-water', title: 'Facility water supply degraded', param: 'lowWater', unit: '', severity: 'medium', direction: 'above', raise: 1, clear: 0.5 },
   { id: 'data-stale', title: 'Sensor data stale', param: 'stale', unit: '', severity: 'info', direction: 'above', raise: 1, clear: 0.5 },
 ]
 export const RULE_BY_ID = new Map(RULES.map((r) => [r.id, r]))

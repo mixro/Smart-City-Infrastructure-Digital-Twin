@@ -1,4 +1,5 @@
 import type { FeatureCollection } from 'geojson'
+import { nodePos } from '../engine/city'
 import { CATCHMENTS, FEEDERS, FLOOD_CELLS, REACHES, ROADS, ROAD_BY_ID, WATER_MAINS, WATER_ZONES } from '../engine/city'
 import { toLngLat, type XY } from '../engine/geo'
 import type { World } from '../engine/model'
@@ -13,7 +14,7 @@ export function roadsFC(w: World): FeatureCollection {
     type: 'FeatureCollection',
     features: ROADS.map((s) => {
       const st = w.segs[s.id]
-      return { type: 'Feature', id: s.id, properties: { id: s.id, name: s.name, cls: s.cls, color: CONGESTION_COLOR[st.level], level: st.level, speed: Math.round(st.speed), width: s.cls === 'arterial' ? 6 : s.cls === 'collector' ? 4 : 2.5 }, geometry: line(s.pts) }
+      return { type: 'Feature', id: s.id, properties: { id: s.id, name: s.name, cls: s.cls, color: CONGESTION_COLOR[st.level], level: st.level, speed: Math.round(st.speed), width: s.cls === 'arterial' ? 6 : s.cls === 'collector' ? 4 : 2.5, user: st.closure === 'scenario' ? 1 : 0 }, geometry: line(s.pts) }
     }),
   }
 }
@@ -75,4 +76,22 @@ export function vehiclesFC(): FeatureCollection {
     type: 'FeatureCollection',
     features: vehicles.map((v) => ({ type: 'Feature', properties: { k: v.kind }, geometry: { type: 'Point', coordinates: toLngLat([v.x, v.y]) } })),
   }
+}
+
+export function routeNodesFC(w: World): FeatureCollection {
+  const pt = (id: string, kind: string) => ({ type: 'Feature' as const, properties: { kind }, geometry: { type: 'Point' as const, coordinates: toLngLat(nodePos(id)) } })
+  return { type: 'FeatureCollection', features: [...w.corridor.affectedNodes.map((n) => pt(n, 'affected')), pt(w.corridor.from, 'from'), pt(w.corridor.to, 'to')] }
+}
+
+/** Remaining planned path of each waste vehicle. */
+export function wasteRoutesFC(w: World): FeatureCollection {
+  const feats: FeatureCollection['features'] = []
+  for (const [id, v] of Object.entries(w.waste.vehicles)) {
+    if (!v.path.length) continue
+    const pts: XY[] = [v.pos]
+    let node = v.node
+    for (const sid of v.path) { const s = ROAD_BY_ID.get(sid)!; node = s.a === node ? s.b : s.a; pts.push(nodePos(node)) }
+    feats.push({ type: 'Feature', properties: { id }, geometry: line(pts) })
+  }
+  return { type: 'FeatureCollection', features: feats }
 }

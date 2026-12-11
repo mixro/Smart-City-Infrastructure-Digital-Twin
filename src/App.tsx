@@ -15,6 +15,10 @@ const Twin3D = lazy(() => import('./components/Twin3D'))
 export default function App() {
   const view = useSim((s) => s.view)
   const reportOpen = useSim((s) => s.reportOpen)
+  const pickRoads = useSim((s) => s.pickRoads)
+  const setPickRoads = useSim((s) => s.setPickRoads)
+  const playbackT = useSim((s) => s.playbackT)
+  const exitPlayback = useSim((s) => s.exitPlayback)
   useEffect(() => {
     startLoop()
     const onKey = (e: KeyboardEvent) => {
@@ -36,6 +40,8 @@ export default function App() {
         </Suspense>
         {view === 'map' && <RainOverlay />}
         {view === 'map' && <LayerPanel />}
+        {pickRoads && <div className="pick-banner">Click a road to close or reopen it <button onClick={() => setPickRoads(false)}>Done</button></div>}
+        {playbackT != null && <div className="pick-banner pb-banner">Viewing a recorded state. The live simulation keeps running. <button onClick={exitPlayback}>Back to live</button></div>}
         <div className="watermark">SIMULATED · DEMONSTRATION DATA</div>
       </main>
       <ContextPanel />

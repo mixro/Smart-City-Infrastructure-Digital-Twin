@@ -32,5 +32,15 @@ export class History {
     return out
   }
 
+  /** Remove samples newer than t (used when rewinding the live simulation). */
+  truncateAfter(t: number) {
+    while (this.count > 0) {
+      const idx = (this.head - 1 + this.capacity) % this.capacity
+      if (this.times[idx] <= t) break
+      this.head = idx
+      this.count--
+    }
+  }
+
   clear() { this.head = 0; this.count = 0 }
 }

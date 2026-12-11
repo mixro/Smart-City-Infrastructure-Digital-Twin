@@ -7,10 +7,11 @@ import { ASSETS, ROAD_BY_ID } from '../engine/city'
 import { ORIGIN, toLngLat } from '../engine/geo'
 import { activeAlerts } from '../engine/model'
 import { SEVERITY_ORDER } from '../engine/alerts'
-import { useSim, type LayerId } from '../store/sim'
+import { useSim, viewWorld, type LayerId } from '../store/sim'
 import * as G from '../lib/geojson'
 import { updateVehicles } from '../lib/vehicles'
-import { DEPT_COLOR } from '../lib/theme'
+import { DEPT_COLOR, SEVERITY_COLOR } from '../lib/theme'
+import { useOps } from '../store/ops'
 
 // bundlers relocate MapLibre's worker; point it at the Vite-bundled copy
 maplibregl.setWorkerUrl(workerUrl)
@@ -39,13 +40,15 @@ const LAYER_GROUPS: Record<LayerId, string[]> = {
   zones: ['tw-zones-fill', 'tw-zones-line'],
   catchments: ['tw-catch-line'],
   flood: ['tw-flood-fill', 'tw-flood-line'],
-  roads: ['tw-roads-casing', 'tw-roads'],
-  corridor: ['tw-corridor-base', 'tw-corridor'],
+  roads: ['tw-roads-casing', 'tw-roads', 'tw-roads-closed'],
+  corridor: ['tw-corridor-base', 'tw-corridor', 'tw-route-nodes'],
   drainage: ['tw-drain-bed', 'tw-drain-flow'],
   water: ['tw-water-bed', 'tw-water-flow'],
   power: ['tw-power'],
   vehicles: ['tw-vehicles'],
   assets: [],
+  incidents: [],
+  waste: ['tw-waste-route'],
 }
 
 // dash animation frames (marching ants), see MapLibre "animate a line" pattern
@@ -58,6 +61,8 @@ export default function MapView() {
   const el = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MLMap | null>(null)
   const markers = useRef(new Map<string, HTMLDivElement>())
+  const movers = useRef(new Map<string, maplibregl.Marker>())
+  const opsMarkers = useRef(new Map<string, maplibregl.Marker>())
   const layers = useSim((s) => s.layers)
   const selection = useSim((s) => s.selection)
   const ready = useRef(false)
@@ -66,6 +71,7 @@ export default function MapView() {
     let cancelled = false
     let raf = 0
     let map: MLMap | null = null
+    let unsubOps: (() => void) | null = null
     resolveStyle().then(({ style, ok }) => {
       if (cancelled || !el.current) return
       useSim.getState().setBasemap(ok ? 'ok' : 'fallback')
@@ -83,6 +89,8 @@ export default function MapView() {
         addLayers(map)
         addMarkers(map)
         ready.current = true
+        syncOps(map)
+        unsubOps = useOps.subscribe(() => map && syncOps(map))
         applyVisibility(map, useSim.getState().layers)
         refresh(map)
         let lastData = 0, lastDash = 0, dashStep = 0, lastT = performance.now()
@@ -90,8 +98,10 @@ export default function MapView() {
           const st = useSim.getState()
           const dt = Math.min(0.1, (now - lastT) / 1000)
           lastT = now
-          updateVehicles(st.world, dt, st.running)
+          updateVehicles(viewWorld(), dt, st.running)
           if (st.layers.vehicles) (map!.getSource('vehicles') as GeoJSONSource)?.setData(G.vehiclesFC())
+          const vw = viewWorld()
+          for (const [id, mk] of movers.current) { const v = vw.waste.vehicles[id]; if (v) mk.setLngLat(toLngLat(v.pos)) }
           if (now - lastData > 250) { lastData = now; refresh(map!) }
           if (now - lastDash > 70 && st.running) {
             lastDash = now
@@ -106,7 +116,7 @@ export default function MapView() {
         raf = requestAnimationFrame(loop)
       })
     })
-    return () => { cancelled = true; cancelAnimationFrame(raf); map?.remove(); mapRef.current = null; ready.current = false; markers.current.clear() }
+    return () => { cancelled = true; cancelAnimationFrame(raf); unsubOps?.(); opsMarkers.current.clear(); map?.remove(); mapRef.current = null; ready.current = false; markers.current.clear(); movers.current.clear() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -123,7 +133,7 @@ export default function MapView() {
   }, [selection])
 
   function addLayers(map: MLMap) {
-    const w = useSim.getState().world
+    const w = viewWorld()
     map.addSource('zones', { type: 'geojson', data: G.zonesFC(w) })
     map.addSource('catchments', { type: 'geojson', data: G.catchmentsFC })
     map.addSource('flood', { type: 'geojson', data: G.floodFC(w) })
@@ -132,6 +142,8 @@ export default function MapView() {
     map.addSource('drainage', { type: 'geojson', data: G.drainageFC(w) })
     map.addSource('water', { type: 'geojson', data: G.waterFC(w) })
     map.addSource('power', { type: 'geojson', data: G.powerFC(w) })
+    map.addSource('routeNodes', { type: 'geojson', data: G.routeNodesFC(w) })
+    map.addSource('wasteRoutes', { type: 'geojson', data: G.wasteRoutesFC(w) })
     map.addSource('vehicles', { type: 'geojson', data: G.vehiclesFC() })
 
     map.addLayer({ id: 'tw-zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['case', ['==', ['get', 'low'], 1], 0.22, 0.06] } })
@@ -141,13 +153,20 @@ export default function MapView() {
     map.addLayer({ id: 'tw-flood-line', type: 'line', source: 'flood', paint: { 'line-color': ['case', ['>', ['get', 'depth'], 0.3], '#ef4444', ['>', ['get', 'depth'], 0.05], '#60a5fa', '#334155'], 'line-width': ['case', ['>', ['get', 'depth'], 0.05], 2, 1], 'line-dasharray': [3, 2] } })
     map.addLayer({ id: 'tw-roads-casing', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f172a', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, ['*', ['get', 'width'], 0.9], 17, ['*', ['get', 'width'], 3.2]] } })
     map.addLayer({ id: 'tw-roads', type: 'line', source: 'roads', layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, ['*', ['get', 'width'], 0.45], 17, ['*', ['get', 'width'], 1.8]] } })
+    map.addLayer({ id: 'tw-roads-closed', type: 'line', source: 'roads', filter: ['==', ['get', 'user'], 1], paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 3, 17, 9], 'line-dasharray': [0.6, 0.6], 'line-opacity': 0.9 } })
     map.addLayer({ id: 'tw-corridor-base', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'base'], paint: { 'line-color': '#e2e8f0', 'line-width': 2, 'line-opacity': 0.5, 'line-dasharray': [1, 2] } })
     map.addLayer({ id: 'tw-corridor', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'now'], paint: { 'line-color': '#f8fafc', 'line-width': 1.5, 'line-opacity': 0.8, 'line-gap-width': 6, 'line-blur': 0.5 } })
+    map.addLayer({ id: 'tw-route-nodes', type: 'circle', source: 'routeNodes', paint: {
+      'circle-radius': ['match', ['get', 'kind'], 'affected', 9, 7],
+      'circle-color': ['match', ['get', 'kind'], 'affected', 'rgba(0,0,0,0)', 'from', '#f8fafc', '#0f172a'],
+      'circle-stroke-color': ['match', ['get', 'kind'], 'affected', '#f43f5e', '#f8fafc'],
+      'circle-stroke-width': ['match', ['get', 'kind'], 'affected', 2, 2.5] } })
     map.addLayer({ id: 'tw-drain-bed', type: 'line', source: 'drainage', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f3b3a', 'line-width': ['*', ['get', 'width'], 1.6] } })
     map.addLayer({ id: 'tw-drain-flow', type: 'line', source: 'drainage', layout: { 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
     map.addLayer({ id: 'tw-water-bed', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': '#0c3a57', 'line-width': ['+', ['get', 'width'], 2] } })
     map.addLayer({ id: 'tw-water-flow', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'flowing'], 1], '#38bdf8', '#475569'], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
     map.addLayer({ id: 'tw-power', type: 'line', source: 'power', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'on'], 1], ['get', 'color'], '#64748b'], 'line-width': 1.6, 'line-dasharray': [6, 2] } })
+    map.addLayer({ id: 'tw-waste-route', type: 'line', source: 'wasteRoutes', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#a3e635', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [1, 1.5] } })
     map.addLayer({ id: 'tw-vehicles', type: 'circle', source: 'vehicles', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 1.6, 17, 4], 'circle-color': ['case', ['<', ['get', 'k'], 2], '#fde68a', '#e2e8f0'], 'circle-opacity': 0.95, 'circle-blur': 0.2 } })
 
     const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'tw-popup', offset: 10 })
@@ -157,7 +176,13 @@ export default function MapView() {
       if (p) popup.setLngLat(e.lngLat).setHTML(`<b>${p.name}</b><br/>${p.level === 'closed' ? 'Impassable (simulated flooding)' : `${p.speed} km/h · ${p.level}`}<br/><span class="sim-tag">SIMULATED</span>`).addTo(map)
     })
     map.on('mouseleave', 'tw-roads', () => { map.getCanvas().style.cursor = ''; popup.remove() })
-    map.on('click', 'tw-roads', (e) => { const id = e.features?.[0]?.properties?.id; if (id) useSim.getState().select({ kind: 'road', id }) })
+    map.on('click', 'tw-roads', (e) => {
+      const id = e.features?.[0]?.properties?.id
+      if (!id) return
+      const st = useSim.getState()
+      if (st.pickRoads) st.toggleRoadClosure(id)
+      else st.select({ kind: 'road', id })
+    })
     map.on('click', 'tw-flood-fill', (e) => { const id = e.features?.[0]?.properties?.id; if (id) useSim.getState().select({ kind: 'flood', id }) })
     map.on('click', 'tw-drain-flow', (e) => { const id = e.features?.[0]?.properties?.id; if (id) useSim.getState().select({ kind: 'asset', id }) })
     for (const l of ['tw-flood-fill', 'tw-drain-flow']) {
@@ -180,13 +205,45 @@ export default function MapView() {
       const onSel = (e: Event) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: a.id }) }
       div.addEventListener('click', onSel)
       div.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') onSel(e) })
-      new maplibregl.Marker({ element: div }).setLngLat(toLngLat(a.pos)).addTo(map)
+      const mk = new maplibregl.Marker({ element: div }).setLngLat(toLngLat(a.pos)).addTo(map)
       markers.current.set(a.id, div)
+      if (a.id.startsWith('WV-')) { div.classList.add('mover'); movers.current.set(a.id, mk) }
+    }
+  }
+
+  /** Incident and work-order markers, kept in step with the ops store. */
+  function syncOps(map: MLMap) {
+    const { incidents, workOrders } = useOps.getState()
+    const want = new Map<string, { pos: [number, number]; html: string; cls: string; color: string; sel: { kind: 'incident' | 'wo'; id: string } }>()
+    for (const i of Object.values(incidents)) if (i.status !== 'Closed')
+      want.set(i.id, { pos: i.pos, cls: `inc ${i.status === 'Open' || i.status === 'Reopened' ? 'new' : ''}`, color: SEVERITY_COLOR[i.severity], html: `<span class="inc-ico">!</span><span class="mk-label">${i.id} · ${i.status}</span>`, sel: { kind: 'incident', id: i.id } })
+    let k = 0
+    for (const o of Object.values(workOrders)) if (o.status !== 'Closed') {
+      const a = ASSETS.find((x) => x.id === o.assetId)
+      const base = a ? a.pos : incidents[o.incidentId ?? '']?.pos
+      if (!base) continue
+      want.set(o.id, { pos: [base[0] + 26 + (k++ % 3) * 14, base[1] - 22], cls: 'wo', color: '#cbd5e1', html: `<span class="wo-ico">⚒</span><span class="mk-label">${o.id} · ${o.status}</span>`, sel: { kind: 'wo', id: o.id } })
+    }
+    for (const [id, m] of opsMarkers.current) if (!want.has(id)) { m.remove(); opsMarkers.current.delete(id) }
+    for (const [id, d] of want) {
+      let m = opsMarkers.current.get(id)
+      if (!m) {
+        const el = document.createElement('div')
+        el.setAttribute('role', 'button')
+        el.setAttribute('tabindex', '0')
+        el.addEventListener('click', (e) => { e.stopPropagation(); useSim.getState().select(d.sel) })
+        m = new maplibregl.Marker({ element: el }).setLngLat(toLngLat(d.pos)).addTo(map)
+        opsMarkers.current.set(id, m)
+      }
+      const el = m.getElement()
+      el.style.setProperty('--c', d.color)
+      el.innerHTML = `<div class="opsmk ${d.cls}">${d.html}</div>`
+      el.style.display = useSim.getState().layers.incidents ? '' : 'none'
     }
   }
 
   function refresh(map: MLMap) {
-    const w = useSim.getState().world
+    const w = viewWorld()
     const set = (id: string, data: GeoJSON.FeatureCollection) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(data)
     set('roads', G.roadsFC(w))
     set('drainage', G.drainageFC(w))
@@ -195,15 +252,18 @@ export default function MapView() {
     set('water', G.waterFC(w))
     set('power', G.powerFC(w))
     set('corridor', G.corridorFC(w))
+    set('routeNodes', G.routeNodesFC(w))
+    set('wasteRoutes', G.wasteRoutesFC(w))
     const sev = new Map<string, number>()
     for (const al of activeAlerts(w)) sev.set(al.assetId, Math.max(sev.get(al.assetId) ?? -1, SEVERITY_ORDER.indexOf(al.severity)))
     for (const [id, m] of markers.current) {
       const s = sev.get(id) ?? -1
       m.classList.toggle('alarm', s >= 3)
       m.classList.toggle('warn', s === 2)
-      const off = (w.tx[id] && !w.tx[id].energized) || (id === 'PS-02' && !w.ps02.running) || (id === 'PS-01' && (w.ps01.status === 'fault' || w.ps01.status === 'no supply'))
+      const off = (w.facilities[id] && w.facilities[id].supply === 'none') || (w.tx[id] && !w.tx[id].energized) || (id === 'PS-02' && !w.ps02.running) || (id === 'PS-01' && (w.ps01.status === 'fault' || w.ps01.status === 'no supply'))
       m.classList.toggle('off', !!off)
       m.classList.toggle('stale', !!w.gauges[id]?.stale)
+      m.classList.toggle('warn', s === 2 || (!!w.waste.bins[id] && w.waste.bins[id].fill >= 90) || w.facilities[id]?.supply === 'backup')
     }
   }
 
@@ -214,6 +274,7 @@ export default function MapView() {
       map.setLayoutProperty(layer.id, 'visibility', l.basemap ? 'visible' : 'none')
     }
     for (const m of markers.current.values()) m.style.display = l.assets ? '' : 'none'
+    for (const m of opsMarkers.current.values()) m.getElement().style.display = l.incidents ? '' : 'none'
   }
 
   return <div ref={el} className="map" aria-label="Interactive map of the simulated demonstration zone" />

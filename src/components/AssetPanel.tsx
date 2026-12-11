@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
-import { X, MapPin, Link2, FlaskConical, Wrench, ShieldAlert } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { useOps, type Condition, type Priority } from '../store/ops'
+import { X, MapPin, Link2, FlaskConical, Wrench, ShieldAlert, Construction } from 'lucide-react'
 import { useSim, useWorld, type Selection } from '../store/sim'
 import { ASSET_BY_ID, DEPT_LABEL, FLOOD_CELLS, ROAD_BY_ID, ROADS, type Attr, type Dept } from '../engine/city'
 import { readingsFor } from '../engine/telemetry'
@@ -39,14 +40,19 @@ const SIMS: Record<string, { label: string; page: 'simlab' }[]> = {
   electrical: [{ label: 'Feeder outage impact', page: 'simlab' }],
   water: [{ label: 'Pump failure', page: 'simlab' }],
   drainage: [{ label: 'Heavy rainfall', page: 'simlab' }],
-  transport: [{ label: 'Heavy rainfall (road accessibility)', page: 'simlab' }],
+  transport: [{ label: 'Road closure & rerouting', page: 'simlab' }, { label: 'Heavy rainfall (road accessibility)', page: 'simlab' }],
   environment: [],
+  waste: [{ label: 'Heavy rainfall (route disruption)', page: 'simlab' }, { label: 'Road closure (route disruption)', page: 'simlab' }],
+  buildings: [{ label: 'Feeder outage impact', page: 'simlab' }],
 }
 
 export default function AssetPanel({ sel }: { sel: NonNullable<Selection> }) {
   const w = useWorld()
-  const { select, history, focusParam, setFocusParam, setPage, tick } = useSim()
+  const { select, history, focusParam, setFocusParam, setPage, tick, toggleRoadClosure } = useSim()
   const info = infoFor(sel)
+  const ops = useOps()
+  const [woDesc, setWoDesc] = useState('')
+  const [prio, setPrio] = useState<Priority>('P3')
   const readings = info ? readingsFor(w, info.id) : []
   const numeric = readings.filter((r) => typeof r.value === 'number' || r.value === null)
   const focus = focusParam && numeric.some((r) => r.param === focusParam) ? focusParam : numeric[0]?.param
@@ -74,7 +80,7 @@ export default function AssetPanel({ sel }: { sel: NonNullable<Selection> }) {
 
       <div className="ap-meta">
         <div><span>Operational status</span><StatusChip tone={tone}>{opStatus}</StatusChip></div>
-        <div><span>Condition</span><em>Not assessed (no inspection record)</em></div>
+        <div><span>Condition</span><em>{ops.conditions[info.id] ? <>{ops.conditions[info.id].value} <small className="dim">· reviewed {fmtClock(ops.conditions[info.id].t, false)}</small></> : 'Not assessed (no inspection record)'}</em></div>
         <div><span>Data mode</span><ModeBadge mode="simulated" long /></div>
         <div><span>Source</span><em>Sample inventory + SIM-ENGINE</em></div>
         <div className="full"><span><MapPin size={11} /> Location</span><em>{lat.toFixed(5)}, {lng.toFixed(5)} · <b className="acc">Schematic: not surveyed</b></em></div>
@@ -116,12 +122,48 @@ export default function AssetPanel({ sel }: { sel: NonNullable<Selection> }) {
         </Section>
       )}
 
+      {sel.kind === 'road' && (
+        <Section title="Road closure scenario" right={<Construction size={13} />}>
+          <button className={`btn ${w.inputs.roadClosures[info.id] ? '' : 'danger'}`} onClick={() => toggleRoadClosure(info.id)}>
+            {w.inputs.roadClosures[info.id] ? 'Reopen this road' : 'Close this road (scenario)'}
+          </button>
+          <p className="note">Closures are scenario inputs only. Traffic reroutes in the model; see the route comparison in the Sim Lab.</p>
+        </Section>
+      )}
+
       <Section title="Available simulations" right={<FlaskConical size={13} />}>
         {(SIMS[info.dept] ?? []).length ? <div className="chips">{SIMS[info.dept].map((s) => <button key={s.label} className="rel" onClick={() => setPage(s.page)}>{s.label} →</button>)}</div> : <p className="empty">None configured for this asset type.</p>}
       </Section>
 
-      <Section title="Maintenance history" right={<Wrench size={13} />}>
-        <p className="empty">No maintenance records. This demo has no work-order data.</p>
+      <Section title="Incidents & maintenance" right={<Wrench size={13} />}>
+        {(() => {
+          const incs = Object.values(ops.incidents).filter((i) => i.assetIds.includes(info.id))
+          const wos = Object.values(ops.workOrders).filter((o) => o.assetId === info.id)
+          return (
+            <>
+              {incs.map((i) => <button key={i.id} className="wo-row" onClick={() => select({ kind: 'incident', id: i.id })}><b>{i.id}</b><span>{i.title}</span><StatusChip tone={i.status === 'Closed' ? 'muted' : 'warn'}>{i.status}</StatusChip></button>)}
+              {wos.map((o) => <button key={o.id} className="wo-row" onClick={() => select({ kind: 'wo', id: o.id })}><b>{o.id}</b><span>{o.description}</span><StatusChip tone={o.status === 'Closed' ? 'muted' : o.status === 'Completed' ? 'ok' : 'warn'}>{o.status}</StatusChip></button>)}
+              {!incs.length && !wos.length && <p className="empty">No incidents or work orders for this asset yet.</p>}
+            </>
+          )
+        })()}
+        <div className="row gap wrap" style={{ marginTop: 8 }}>
+          <button className="btn" onClick={() => {
+            const id = ops.createIncident({ title: `Reported issue at ${info.id}`, description: 'Manual report (demo).', category: info.dept === 'electrical' || info.dept === 'buildings' ? 'power' : info.dept === 'water' ? 'water' : info.dept === 'drainage' ? 'flooding' : info.dept === 'transport' ? 'traffic' : 'environment', severity: 'medium', assetIds: [info.id], pos: info.pos, createdAt: w.t, source: 'manual' }, w.t)
+            select({ kind: 'incident', id })
+          }}><ShieldAlert size={13} /> Report incident</button>
+        </div>
+        <div className="new-wo">
+          <input placeholder="New work order for this asset" value={woDesc} onChange={(e) => setWoDesc(e.target.value)} />
+          <select value={prio} onChange={(e) => setPrio(e.target.value as Priority)} aria-label="Priority">{(['P1', 'P2', 'P3', 'P4'] as const).map((p) => <option key={p}>{p}</option>)}</select>
+          <button className="btn" disabled={!woDesc.trim()} onClick={() => { ops.createWorkOrder({ assetId: info.id, incidentId: null, description: woDesc.trim(), priority: prio }, w.t); setWoDesc('') }}>Create</button>
+        </div>
+        <div className="cond-row">
+          <span>Authorised condition review</span>
+          <select value="" onChange={(e) => e.target.value && ops.recordCondition(info.id, e.target.value as Condition, 'Recorded in demo', w.t)} aria-label="Record condition">
+            <option value="">Record condition…</option>{(['Good', 'Fair', 'Poor', 'Critical'] as const).map((c) => <option key={c}>{c}</option>)}
+          </select>
+        </div>
       </Section>
     </div>
   )
