@@ -2,13 +2,15 @@
 
 A frontend-only digital twin demonstration for a **Dar es Salaam reference zone**, built with React, TypeScript and Vite and deployed as a static site on Netlify.
 
-> **Every value on this site is simulated.** The asset inventory, network layouts, ratings and capacities are invented sample data. Nothing is live, and nothing comes from TANESCO, DAWASA, TANROADS or any operator. Geometry is schematic and does not follow real streets, cables, pipes or drains.
+> **Every value on this site is simulated.** The asset inventory, network layouts, ratings and capacities are invented sample data. Nothing is live, and nothing comes from TANESCO, DAWASA, TANROADS or any operator. Streets and building footprints are real OpenStreetMap geometry (via Overture Maps); cables, pipes and drains are schematic, and traffic signal locations and timings are inferred, not official.
 
 ## What it does
 
 - **Operations-centre shell**: department navigation, simulation clock (EAT), play/pause/speed/reset, alarm counts, data-freshness strip and an event timeline.
-- **2D map (MapLibre GL)** over an OpenStreetMap basemap: roads coloured by modelled congestion, animated vehicles, 11 kV feeders, water mains and stormwater channels with animated flow, flood-prone cells, service zones, catchments, and clickable asset markers. Layers can be toggled.
-- **3D twin (Three.js / React Three Fiber)**: procedural building massing with night-time window lighting, roads, channels with rising water, flood water planes, reservoir level, spinning pumps, energised/de-energised transformers, streetlights that go dark during outages, moving vehicles and rain.
+- **Real street network**: 930 road segments of central Dar es Salaam (Kariakoo, Upanga, city centre) from OpenStreetMap, with road classes, names and one-way rules, styled by hierarchy like a web map.
+- **Traffic signals**: 26 signalised junctions with fixed-time two-phase plans (green, amber 3 s, all-red 2 s). Vehicles keep left, follow the car ahead, queue at red and amber, and respect one-way streets. Signal delay (Webster) feeds the traffic model, and a signal goes dark (all-way stop) when its transformer loses power.
+- **2D map (MapLibre GL)** over an OpenStreetMap basemap: streets coloured by modelled congestion, live signal heads, one-way arrows, animated vehicles, 11 kV feeders, water mains and stormwater channels with animated flow, flood-prone cells, service zones, catchments, and clickable asset markers. Layers can be toggled.
+- **3D twin (Three.js / React Three Fiber)**: 11,600 real building footprints (heights from mapped floor counts) with night-time window lighting, street ribbons, signal poles with live lamps, channels with rising water, flood water planes, reservoir level, spinning pumps, energised/de-energised transformers, streetlights that go dark during outages, moving vehicles and rain.
 - **Asset panel**: status, condition, data mode, source, schematic location, live telemetry with unit, timestamp, data mode (SIM/CALC), quality and formula, trend chart, engineering attributes, related assets, alarms.
 - **Department dashboards**: electrical, water, drainage, transport, environment, waste, and buildings & facilities trends and asset tables.
 - **Incidents and work orders** with workflow and audit timeline, **time playback** of recorded states, and **PDF reports**.
@@ -60,6 +62,23 @@ src/
   lib/           GeoJSON builders, vehicle animation, scenario tracker, formatting, colours
   components/    UI: map, 3D twin, panels, dashboards, sim lab, timeline
 ```
+
+## Map data
+
+`src/data/roads.json` and `src/data/buildings.json` are static extracts, rebuilt with the scripts in `scripts/mapdata/`:
+
+```bash
+pip install pyarrow shapely
+python3 scripts/mapdata/fetch_overture.py segment transportation /tmp/seg.geojson
+python3 scripts/mapdata/fetch_overture.py building buildings /tmp/bld.geojson
+python3 scripts/mapdata/build_network.py /tmp/seg.geojson /tmp/bld.geojson src/data
+```
+
+Data © OpenStreetMap contributors (ODbL), distributed by the Overture Maps Foundation.
+
+## Branches
+
+`main` is the deployed branch. Work happens on `development` and is merged into `main` when the build and tests pass.
 
 ## Phases
 

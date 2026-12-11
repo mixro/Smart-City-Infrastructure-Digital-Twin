@@ -134,37 +134,57 @@ export function rainCapacityFactor(intensityMmH: number): number {
 
 // ---------- Graph ----------
 
-export interface Edge { id: string; a: string; b: string }
+export interface Edge { id: string; a: string; b: string; oneway?: boolean }
 
-/** Dijkstra shortest path over undirected edges with a weight function (Infinity = closed). */
+/**
+ * Dijkstra shortest path (binary heap) with a weight function (Infinity = closed).
+ * One-way edges are only used from a to b. If one-way rules leave no path (for example a gateway
+ * one-way street cut by the zone boundary), the search is repeated treating every edge as two-way.
+ */
 export function shortestPath(
   edges: Edge[],
   from: string,
   to: string,
   weight: (edgeId: string) => number,
 ): { cost: number; edges: string[] } {
+  const r = dijkstra(edges, from, to, weight, true)
+  return isFinite(r.cost) ? r : dijkstra(edges, from, to, weight, false)
+}
+
+function dijkstra(edges: Edge[], from: string, to: string, weight: (edgeId: string) => number, directed: boolean): { cost: number; edges: string[] } {
   const adj = new Map<string, { n: string; e: string }[]>()
+  const push = (u: string, n: string, e: string) => { let l = adj.get(u); if (!l) adj.set(u, (l = [])); l.push({ n, e }) }
   for (const e of edges) {
-    if (!adj.has(e.a)) adj.set(e.a, [])
-    if (!adj.has(e.b)) adj.set(e.b, [])
-    adj.get(e.a)!.push({ n: e.b, e: e.id })
-    adj.get(e.b)!.push({ n: e.a, e: e.id })
+    push(e.a, e.b, e.id)
+    if (!directed || !e.oneway) push(e.b, e.a, e.id)
   }
   const dist = new Map<string, number>([[from, 0]])
   const prev = new Map<string, { n: string; e: string }>()
   const done = new Set<string>()
-  while (true) {
-    let u: string | null = null
-    let best = Infinity
-    for (const [n, d] of dist) if (!done.has(n) && d < best) { best = d; u = n }
-    if (u === null) break
+  const heap: [number, string][] = [[0, from]]
+  const up = (i: number) => { while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p } }
+  const down = (i: number) => {
+    for (;;) {
+      const l = 2 * i + 1, r = l + 1
+      let m = i
+      if (l < heap.length && heap[l][0] < heap[m][0]) m = l
+      if (r < heap.length && heap[r][0] < heap[m][0]) m = r
+      if (m === i) return
+      ;[heap[m], heap[i]] = [heap[i], heap[m]]; i = m
+    }
+  }
+  while (heap.length) {
+    const [d, u] = heap[0]
+    const last = heap.pop()!
+    if (heap.length) { heap[0] = last; down(0) }
+    if (done.has(u)) continue
     if (u === to) break
     done.add(u)
     for (const { n, e } of adj.get(u) ?? []) {
       const w = weight(e)
       if (!isFinite(w)) continue
-      const nd = best + w
-      if (nd < (dist.get(n) ?? Infinity)) { dist.set(n, nd); prev.set(n, { n: u, e }) }
+      const nd = d + w
+      if (nd < (dist.get(n) ?? Infinity)) { dist.set(n, nd); prev.set(n, { n: u, e }); heap.push([nd, n]); up(heap.length - 1) }
     }
   }
   const cost = dist.get(to) ?? Infinity
@@ -174,4 +194,13 @@ export function shortestPath(
     while (cur !== from) { const p = prev.get(cur)!; path.unshift(p.e); cur = p.n }
   }
   return { cost, edges: path }
+}
+
+/**
+ * Webster uniform delay at a fixed-time signal (s/veh): d = 0.5·C·(1 − g/C)² / (1 − min(x, 0.98)·g/C).
+ * C cycle (s), g effective green (s), x degree of saturation of the approach.
+ */
+export function websterDelay(cycle: number, green: number, x: number): number {
+  const lam = Math.max(0.05, Math.min(1, green / cycle))
+  return (0.5 * cycle * (1 - lam) ** 2) / (1 - Math.min(Math.max(0, x), 0.98) * lam)
 }

@@ -99,3 +99,19 @@ describe('shortest path', () => {
     expect(E.shortestPath(edges, 'A', 'C', (e) => w[e]).cost).toBe(Infinity)
   })
 })
+
+describe('signal delay', () => {
+  it('Webster uniform delay matches the closed form and grows with saturation', () => {
+    // C = 90 s, g = 45 s, x = 0.5: 0.5·90·0.25 / (1 − 0.25) = 15 s
+    expect(E.websterDelay(90, 45, 0.5)).toBeCloseTo(15, 6)
+    expect(E.websterDelay(90, 45, 0.9)).toBeGreaterThan(E.websterDelay(90, 45, 0.5))
+    expect(E.websterDelay(90, 70, 0.5)).toBeLessThan(E.websterDelay(90, 30, 0.5))
+  })
+  it('shortest path respects one-way streets and falls back when none is possible', () => {
+    const edges = [{ id: 'ab', a: 'A', b: 'B', oneway: true }, { id: 'bc', a: 'B', b: 'C' }, { id: 'ca', a: 'C', b: 'A' }]
+    expect(E.shortestPath(edges, 'B', 'A', () => 1).edges).toEqual(['bc', 'ca'])
+    expect(E.shortestPath(edges, 'A', 'B', () => 1).edges).toEqual(['ab'])
+    const only = [{ id: 'ab', a: 'A', b: 'B', oneway: true }]
+    expect(E.shortestPath(only, 'B', 'A', () => 1).edges).toEqual(['ab'])
+  })
+})

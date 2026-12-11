@@ -46,7 +46,7 @@ export function createWaste(): WasteState {
 export const COLLECT_THRESHOLD = 55
 const REST_S = 75 * 60
 
-const EDGES = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b }))
+const EDGES = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b, oneway: s.oneway }))
 const nodeOf = (target: string) => (target === TRANSFER_STATION.id ? TRANSFER_STATION.node : COLLECTION_POINTS.find((c) => c.id === target)!.node)
 
 export function stepWaste(ws: WasteState, dt: number, h: number, t: number, segTT: (id: string) => number, segSpeed: (id: string) => number, onEvent: (text: string, id: string) => void) {

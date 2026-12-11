@@ -4,7 +4,8 @@ import { useSim, type LayerId } from '../store/sim'
 import { CONGESTION_COLOR } from '../lib/theme'
 
 const ROWS: { id: LayerId; label: string; swatch: string }[] = [
-  { id: 'roads', label: 'Roads · modelled congestion', swatch: 'linear-gradient(90deg,#22c55e,#eab308,#ef4444)' },
+  { id: 'roads', label: 'Streets · modelled congestion', swatch: 'linear-gradient(90deg,#22c55e,#eab308,#ef4444)' },
+  { id: 'signals', label: 'Traffic signals (live phase)', swatch: 'linear-gradient(90deg,#ef4444,#f59e0b,#22c55e)' },
   { id: 'vehicles', label: 'Vehicle flow (illustrative)', swatch: '#e2e8f0' },
   { id: 'corridor', label: 'Cross-town route', swatch: '#f8fafc' },
   { id: 'power', label: '11 kV feeders', swatch: '#f5b942' },
@@ -38,7 +39,7 @@ export default function LayerPanel() {
           <div className="lp-legend">
             {(['free', 'moderate', 'heavy', 'severe', 'closed'] as const).map((k) => <span key={k}><i style={{ background: CONGESTION_COLOR[k] }} />{k}</span>)}
           </div>
-          <p className="lp-note">All network geometry is <b>schematic sample data</b>. It does not follow real streets, cables, pipes or drains.</p>
+          <p className="lp-note">Streets and buildings follow <b>real OpenStreetMap geometry</b>. Traffic, signal timings, cables, pipes and drains are <b>simulated or schematic</b>.</p>
         </div>
       )}
     </div>

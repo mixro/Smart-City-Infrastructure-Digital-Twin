@@ -8,13 +8,13 @@
  */
 import {
   CATCHMENTS, CORRIDOR, ENV_STATIONS, FEEDERS, FLOOD_CELLS, RAIN_GAUGES, REACHES, RESERVOIR, ROADS, ROAD_BY_ID,
-  TRAFFIC_COUNTERS, TRANSFORMERS, WATER_ZONES, FACILITIES, type RoadSeg,
+  TRAFFIC_COUNTERS, TRANSFORMERS, WATER_ZONES, FACILITIES, SIGNALS, APPROACH_AT, type RoadSeg,
 } from './city'
 import { createWaste, stepWaste, type WasteState } from './waste'
 import {
   bprTravelTime, channelDepth, congestionLevel, energyKWh, energyPerM3, firstOrder, floodCapacityFactor, headToKPa,
   lineCurrent3ph, pumpPowerKW, quadraticHeadLoss, rainCapacityFactor, rationalRunoff, shortestPath, topOilRise,
-  transformerLoadingPct, type CongestionLevel,
+  transformerLoadingPct, websterDelay, type CongestionLevel,
 } from './engineering'
 import {
   ambientTemperature, commercialLoadProfile, residentialLoadProfile, streetlightsScheduled, trafficProfile, waterDemandProfile,
@@ -44,7 +44,7 @@ export interface Inputs {
 }
 
 export interface TxState { S: number; P: number; I: number; loading: number; oilTemp: number; energized: boolean; reason: string | null; energyKWh: number; isoTimer: number; lightsOn: boolean }
-export interface SegState { flow: number; cap: number; vc: number; speed: number; tt: number; level: CongestionLevel; depth: number; closure: 'flood' | 'scenario' | null }
+export interface SegState { flow: number; cap: number; vc: number; speed: number; tt: number; runSpeed: number; level: CongestionLevel; depth: number; closure: 'flood' | 'scenario' | null }
 export interface PumpState { running: boolean; pumpsOn: number; flowLs: number; kW: number; kWhPerM3: number; status: 'running' | 'stopped' | 'fault' | 'no supply'; energyKWh: number }
 export interface FacilityState { kW: number; supply: 'grid' | 'backup' | 'none'; waterLs: number; waterOk: boolean; energyKWh: number; eui: number }
 export interface SimEvent { id: number; t: number; severity: Severity; dept: string; text: string; assetId?: string }
@@ -68,6 +68,8 @@ export interface World {
   reservoir: { volume: number; levelPct: number; levelM: number }
   zones: Record<string, { demand: number; served: number; pressure: number }>
   segs: Record<string, SegState>
+  /** Traffic signal controllers: dark when the supplying transformer is out (no battery backup in the sample). */
+  signals: Record<string, { dark: boolean; delay: number }>
   corridor: { baseMin: number; nowMin: number; path: string[]; basePath: string[]; from: string; to: string; baseKm: number; nowKm: number; affectedNodes: string[] }
   counters: Record<string, { flow: number; speed: number }>
   env: Record<string, { temp: number; rh: number; pm25: number; noise: number; wind: number; windDir: number }>
@@ -109,7 +111,8 @@ export function createWorld(startT: number, seed = 20261210): World {
     ps02: { running: true, pumpsOn: 1, flowLs: 0, kW: 0, kWhPerM3: 0, status: 'running', energyKWh: 0 },
     reservoir: { volume: RESERVOIR.capacityM3 * 0.62, levelPct: 62, levelM: RESERVOIR.depthM * 0.62 },
     zones: Object.fromEntries(WATER_ZONES.map((z) => [z.id, { demand: 0, served: 0, pressure: 300 }])),
-    segs: Object.fromEntries(ROADS.map((s) => [s.id, { flow: 0, cap: s.capacity, vc: 0, speed: s.freeSpeed, tt: 0, level: 'free' as CongestionLevel, depth: 0, closure: null }])),
+    segs: Object.fromEntries(ROADS.map((s) => [s.id, { flow: 0, cap: s.capacity, vc: 0, speed: s.freeSpeed, tt: 0, runSpeed: s.freeSpeed, level: 'free' as CongestionLevel, depth: 0, closure: null }])),
+    signals: Object.fromEntries(SIGNALS.map((g) => [g.id, { dark: false, delay: 0 }])),
     corridor: { baseMin: 0, nowMin: 0, path: [], basePath: [], from: CORRIDOR.from, to: CORRIDOR.to, baseKm: 0, nowKm: 0, affectedNodes: [] },
     counters: {},
     env: Object.fromEntries(ENV_STATIONS.map((e) => [e.id, { temp: 27, rh: 70, pm25: 20, noise: 60, wind: 4, windDir: 120 }])),
@@ -354,11 +357,18 @@ function stepTraffic(w: World, dt: number, h: number) {
   const prof = trafficProfile(h) * w.inputs.trafficDemand
   const rainF = rainCapacityFactor(w.rain.intensity)
   const closedFlow = new Map<string, number>() // node → displaced flow
+  for (const g of SIGNALS) {
+    const st = w.signals[g.id]
+    const dark = !w.tx[g.tx].energized
+    if (dark !== st.dark) pushEvent(w, dark ? 'high' : 'info', 'transport', dark ? `Traffic signal ${g.id} (${g.name}) dark: ${g.tx} out, junction working as all-way stop` : `Traffic signal ${g.id} back in service`, g.id)
+    st.dark = dark
+    st.delay = 0
+  }
   for (const s of ROADS) {
     const st = w.segs[s.id]
     st.depth = s.floodCell ? w.flood[s.floodCell].depth : 0
     const userClosed = !!w.inputs.roadClosures[s.id]
-    st.cap = userClosed ? 0 : s.capacity * rainF * floodCapacityFactor(st.depth)
+    st.cap = userClosed ? 0 : s.capacity * rainF * floodCapacityFactor(st.depth) * darkSignalFactor(w, s)
     st.closure = userClosed ? 'scenario' : st.cap <= 0 ? 'flood' : null
     const noise = 1 + ou(w, `rd-${s.id}`, dt, 420, 0.07)
     const demand = s.capacity * DEMAND_RATIO[s.cls] * prof * noise * 0.62
@@ -380,8 +390,10 @@ function stepTraffic(w: World, dt: number, h: number) {
     const closed = st.cap <= 0
     st.vc = closed ? 0 : st.flow / st.cap
     const t0 = s.length / 1000 / (s.freeSpeed * (w.rain.intensity > 1 ? 0.88 : 1)) * 60 // minutes
-    st.tt = closed ? Infinity : bprTravelTime(t0, st.flow, st.cap)
+    const run = closed ? Infinity : bprTravelTime(t0, st.flow, st.cap)
+    st.tt = closed ? Infinity : run + signalDelayMin(w, s, st.vc)
     st.speed = closed ? 0 : s.length / 1000 / (st.tt / 60)
+    st.runSpeed = closed ? 0 : s.length / 1000 / (run / 60)
     st.level = congestionLevel(st.vc, closed)
   }
   // corridor route analysis every simulated minute (keeps graph search out of every step)
@@ -393,10 +405,34 @@ function stepTraffic(w: World, dt: number, h: number) {
   }
 }
 
+/** Approaches into a dark (unpowered) signal lose capacity: the junction works as an all-way stop. */
+function darkSignalFactor(w: World, s: RoadSeg): number {
+  for (const d of ['f', 'b']) { const a = APPROACH_AT.get(`${s.id}:${d}`); if (a && w.signals[a.sig.id].dark) return 0.7 }
+  return 1
+}
+
+/**
+ * Mean signal delay added to a segment's travel time (minutes). Webster uniform delay for each signalised
+ * end, weighted by the share of traffic travelling towards it (all of it on a one-way street, half otherwise).
+ */
+function signalDelayMin(w: World, s: RoadSeg, vc: number): number {
+  let sum = 0
+  for (const d of ['f', 'b']) {
+    const a = APPROACH_AT.get(`${s.id}:${d}`)
+    if (!a) continue
+    const sig = w.signals[a.sig.id]
+    const g = a.sig.green[a.app.phase]
+    const delay = sig.dark ? 30 + 90 * Math.min(1.2, vc) : websterDelay(a.sig.cycle, g, vc * a.sig.cycle / g * 0.5)
+    sig.delay = Math.max(sig.delay, delay)
+    sum += delay * (s.oneway ? 1 : 0.5)
+  }
+  return sum / 60
+}
+
 /** Route comparison: current network (closures, flooding, congestion) vs a no-closure baseline at today's demand. */
 export function computeRoutes(w: World) {
   const { from, to } = w.inputs.route
-  const edges = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b }))
+  const edges = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b, oneway: s.oneway }))
   const now = shortestPath(edges, from, to, (id) => w.segs[id].tt)
   const base = shortestPath(edges, from, to, (id) => {
     const s = ROAD_BY_ID.get(id)!

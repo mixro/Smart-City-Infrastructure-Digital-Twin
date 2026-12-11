@@ -1,20 +1,24 @@
 import type { FeatureCollection } from 'geojson'
-import { nodePos } from '../engine/city'
+import { HW_RANK, SIGNALS, nodePos, type HighwayClass } from '../engine/city'
 import { CATCHMENTS, FEEDERS, FLOOD_CELLS, REACHES, ROADS, ROAD_BY_ID, WATER_MAINS, WATER_ZONES } from '../engine/city'
-import { toLngLat, type XY } from '../engine/geo'
+import { pointAlong, toLngLat, type XY } from '../engine/geo'
+import { aspectAt } from '../engine/signals'
 import type { World } from '../engine/model'
 import { CONGESTION_COLOR, fillColor } from './theme'
-import { vehicles } from './vehicles'
+import { signalClock, vehicles } from './vehicles'
 
 const line = (pts: XY[]) => ({ type: 'LineString' as const, coordinates: pts.map(toLngLat) })
 const poly = (pts: XY[]) => ({ type: 'Polygon' as const, coordinates: [[...pts, pts[0]].map(toLngLat)] })
+
+/** Map line width (px at zoom 13, scaled with zoom) per road class, in the style of web maps. */
+const ROAD_WIDTH: Record<HighwayClass, number> = { trunk: 5, primary: 4.4, secondary: 3.8, tertiary: 3.2, unclassified: 2.2, residential: 1.8, living_street: 1.4 }
 
 export function roadsFC(w: World): FeatureCollection {
   return {
     type: 'FeatureCollection',
     features: ROADS.map((s) => {
       const st = w.segs[s.id]
-      return { type: 'Feature', id: s.id, properties: { id: s.id, name: s.name, cls: s.cls, color: CONGESTION_COLOR[st.level], level: st.level, speed: Math.round(st.speed), width: s.cls === 'arterial' ? 6 : s.cls === 'collector' ? 4 : 2.5, user: st.closure === 'scenario' ? 1 : 0 }, geometry: line(s.pts) }
+      return { type: 'Feature', id: s.id, properties: { id: s.id, name: s.name, cls: s.cls, hw: s.hw, rank: HW_RANK[s.hw], oneway: s.oneway ? 1 : 0, color: CONGESTION_COLOR[st.level], level: st.level, speed: Math.round(st.speed), width: ROAD_WIDTH[s.hw], user: st.closure === 'scenario' ? 1 : 0 }, geometry: line(s.pts) }
     }),
   }
 }
@@ -94,4 +98,26 @@ export function wasteRoutesFC(w: World): FeatureCollection {
     feats.push({ type: 'Feature', properties: { id }, geometry: line(pts) })
   }
   return { type: 'FeatureCollection', features: feats }
+}
+
+/** Signal controllers (junction markers). */
+export function signalsFC(w: World): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: SIGNALS.map((g) => ({ type: 'Feature', properties: { id: g.id, name: g.name, dark: w.signals[g.id]?.dark ? 1 : 0 }, geometry: { type: 'Point', coordinates: toLngLat(g.pos) } })),
+  }
+}
+
+/** One signal head per approach, at the stop line, showing the live aspect. */
+const HEADS = SIGNALS.flatMap((sig) => sig.approaches.map((app) => {
+  const s = ROAD_BY_ID.get(app.edge)!
+  const { p } = pointAlong(app.forward ? s.pts : [...s.pts].reverse(), app.stopS)
+  const off = s.oneway ? 0 : 3
+  return { sig, app, ll: toLngLat([p[0] - Math.sin(app.heading) * off, p[1] + Math.cos(app.heading) * off]) }
+}))
+export function signalHeadsFC(w: World): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: HEADS.map((h) => ({ type: 'Feature', properties: { id: h.sig.id, aspect: aspectAt(h.sig, h.app.phase, signalClock.t, w.signals[h.sig.id]?.dark) }, geometry: { type: 'Point', coordinates: h.ll } })),
+  }
 }

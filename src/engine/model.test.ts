@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { evaluateRule, RULE_BY_ID } from './alerts'
 import { advance, createWorld, scenarioIntensity, defaultInputs, activeAlerts } from './model'
 import { readingsFor } from './telemetry'
-import { ASSETS, ROADS } from './city'
+import { ASSETS, ROADS, ROUTE_POINTS, SIGNALS, TRAFFIC_COUNTERS, TRANSFORMERS, nodePos } from './city'
+import { aspectAt } from './signals'
 import { History } from './history'
 import { fromLngLat, toLngLat } from './geo'
 
@@ -52,7 +53,8 @@ describe('simulation engine', () => {
     advance(a, 3600); advance(b, 3600)
     expect(a.tx['TX-03'].S).toBe(b.tx['TX-03'].S)
     expect(a.reservoir.volume).toBe(b.reservoir.volume)
-    expect(a.segs['H2_3'].flow).toBe(b.segs['H2_3'].flow)
+    const seg = TRAFFIC_COUNTERS[0].seg
+    expect(a.segs[seg].flow).toBe(b.segs[seg].flow)
   })
 
   it('dry baseline: no flooding, all transformers energized, pressures within range', () => {
@@ -158,10 +160,13 @@ describe('road closure scenario', () => {
 
   it('route end points are configurable', () => {
     const w = createWorld(START)
-    w.inputs.route = { from: 'N3_0', to: 'N3_6' }
+    const from = ROUTE_POINTS[3].id, to = ROUTE_POINTS[2].id
+    w.inputs.route = { from, to }
     advance(w, 60)
-    expect(w.corridor.from).toBe('N3_0')
-    expect(w.corridor.nowKm).toBeCloseTo(1.8, 6)
+    expect(w.corridor.from).toBe(from)
+    const crow = Math.hypot(nodePos(from)[0] - nodePos(to)[0], nodePos(from)[1] - nodePos(to)[1]) / 1000
+    expect(w.corridor.nowKm).toBeGreaterThan(crow)
+    expect(w.corridor.nowKm).toBeLessThan(crow * 2)
   })
 })
 
@@ -194,5 +199,41 @@ describe('waste and facilities', () => {
     expect(w.facilities['BLD-SCH'].supply).toBe('none')
     expect(w.facilities['BLD-SCH'].kW).toBe(0)
     expect(activeAlerts(w).some((a) => a.ruleId === 'facility-no-power' && a.assetId === 'BLD-SCH')).toBe(true)
+  })
+})
+
+describe('traffic signals', () => {
+  it('signals sit on the real network and never show green to both phases', () => {
+    expect(SIGNALS.length).toBeGreaterThan(10)
+    for (const g of SIGNALS) {
+      expect(g.green[0] + g.green[1] + 10).toBe(g.cycle)
+      for (let t = 0; t < g.cycle; t++) {
+        const a0 = aspectAt(g, 0, t), a1 = aspectAt(g, 1, t)
+        expect(a0 !== 'R' && a1 !== 'R').toBe(false)
+      }
+    }
+  })
+
+  it('each phase runs green, amber, red in order', () => {
+    const g = SIGNALS[0]
+    const seq: string[] = []
+    for (let t = 0; t < g.cycle * 2; t++) { const a = aspectAt(g, 1, t); if (seq[seq.length - 1] !== a) seq.push(a) }
+    const s = seq.join('')
+    expect(s).toMatch(/GYR|YRG|RGY/)
+    expect(s).not.toMatch(/RY|YG|GR/)
+  })
+
+  it('a feeder trip darkens signals powered from it and adds delay on their approaches', () => {
+    const w = createWorld(START)
+    advance(w, 600)
+    const sig = SIGNALS[0]
+    const feeder = TRANSFORMERS.find((t) => t.id === sig.tx)!.feeder as 'F1' | 'F2' | 'F3'
+    const app = sig.approaches[0]
+    const before = w.segs[app.edge].tt
+    w.inputs.feederTrip[feeder] = true
+    advance(w, 120)
+    expect(w.signals[sig.id].dark).toBe(true)
+    expect(w.segs[app.edge].tt).toBeGreaterThan(before)
+    expect(w.events.some((e) => e.text.includes(`${sig.id}`) && e.text.includes('dark'))).toBe(true)
   })
 })

@@ -1,12 +1,13 @@
 /**
- * Demonstration city model: a schematic district positioned near central Dar es Salaam.
+ * Demonstration city model for central Dar es Salaam.
  *
  * EVERYTHING HERE IS SAMPLE DATA. Layouts, ratings, capacities and names are invented for
- * demonstration. They do not represent TANESCO, DAWASA, TANROADS or any real asset, and the
- * geometry does not follow real streets, cables, pipes or drains.
+ * demonstration. They do not represent TANESCO, DAWASA, TANROADS or any real asset. The road
+ * network follows the real streets (OpenStreetMap data); cables, pipes and drains are schematic.
  */
 import { hashRandom } from './rng'
-import { type XY, dist, pointInPolygon, polygonArea, rect } from './geo'
+import { type XY, dist, pointAlong, pointInPolygon, polygonArea, polylineLength, rect } from './geo'
+import roadData from '../data/roads.json'
 
 export type Dept = 'transport' | 'electrical' | 'water' | 'drainage' | 'environment' | 'waste' | 'buildings'
 export type DataMode = 'verified' | 'calculated' | 'simulated' | 'live' | 'unknown'
@@ -37,9 +38,11 @@ export interface AssetDef {
 }
 
 // ---------------- Roads ----------------
-export const GRID_X = [-1200, -800, -400, 0, 400, 800, 1200]
-export const GRID_Y = [-900, -600, -300, 0, 300, 600, 900]
+// Real street network of central Dar es Salaam (Kariakoo, Upanga, city centre), extracted from
+// OpenStreetMap via Overture Maps and bundled as static data (see scripts/mapdata). Capacities,
+// lanes and speeds are assumed per road class: they are not surveyed values.
 export type RoadClass = 'arterial' | 'collector' | 'local'
+export type HighwayClass = 'trunk' | 'primary' | 'secondary' | 'tertiary' | 'unclassified' | 'residential' | 'living_street'
 
 export interface RoadSeg {
   id: string
@@ -48,54 +51,56 @@ export interface RoadSeg {
   b: string
   pts: XY[]
   cls: RoadClass
+  hw: HighwayClass
+  oneway: boolean // true: travel only from a to b
   lanes: number
-  capacity: number // veh/h, both directions
+  capacity: number // veh/h, both directions (one direction when oneway)
   freeSpeed: number // km/h
   length: number // m
   floodCell?: string
 }
 
-export const nodeId = (c: number, r: number) => `N${c}_${r}`
-export const nodePos = (id: string): XY => {
-  const [c, r] = id.slice(1).split('_').map(Number)
-  return [GRID_X[c], GRID_Y[r]]
+interface RoadData { nodes: [string, number, number][]; edges: Omit<RoadSeg, 'length'>[] }
+const ROAD_DATA = roadData as unknown as RoadData
+
+export const NODE_POS = new Map<string, XY>(ROAD_DATA.nodes.map(([id, x, y]) => [id, [x, y] as XY]))
+export const nodePos = (id: string): XY => NODE_POS.get(id) ?? [0, 0]
+
+export const ROADS: RoadSeg[] = ROAD_DATA.edges.map((e) => ({ ...e, pts: e.pts as XY[], length: polylineLength(e.pts as XY[]) }))
+export const ROAD_BY_ID = new Map(ROADS.map((r) => [r.id, r]))
+
+export const HW_RANK: Record<HighwayClass, number> = { trunk: 6, primary: 5, secondary: 4, tertiary: 3, unclassified: 2, residential: 1, living_street: 0 }
+export const HW_LABEL: Record<HighwayClass, string> = { trunk: 'Trunk road', primary: 'Primary road', secondary: 'Secondary road', tertiary: 'Tertiary road', unclassified: 'Minor road', residential: 'Residential street', living_street: 'Living street' }
+
+/** Point half-way along a road segment. */
+export function roadMid(s: RoadSeg): XY { return pointAlong(s.pts, s.length / 2).p }
+
+/** Nearest road node to p, optionally only nodes touching a road of at least the given rank. */
+export function nearestNode(p: XY, minRank = 0): string {
+  let best = '', bd = Infinity
+  const ok = new Set<string>()
+  for (const s of ROADS) if (HW_RANK[s.hw] >= minRank) { ok.add(s.a); ok.add(s.b) }
+  for (const [id, q] of NODE_POS) { if (!ok.has(id)) continue; const d = dist(p, q); if (d < bd) { bd = d; best = id } }
+  return best
 }
 
-function roadClass(horizontal: boolean, line: number): RoadClass {
-  if (line === 3) return 'arterial'
-  if (horizontal ? line === 1 || line === 5 : line === 1 || line === 5) return 'collector'
-  return 'local'
+/** Nearest road segment to p with at least the given rank. */
+export function nearestRoad(p: XY, minRank = 0): string {
+  let best = ROADS[0].id, bd = Infinity
+  for (const s of ROADS) { if (HW_RANK[s.hw] < minRank) continue; const d = distToPolyline(p, s.pts); if (d < bd) { bd = d; best = s.id } }
+  return best
 }
-const CLASS_PARAMS: Record<RoadClass, { capacity: number; speed: number; lanes: number }> = {
-  arterial: { capacity: 3200, speed: 50, lanes: 4 },
-  collector: { capacity: 1800, speed: 40, lanes: 2 },
-  local: { capacity: 900, speed: 30, lanes: 2 },
-}
-const ROAD_NAME: Record<RoadClass, string> = { arterial: 'Arterial', collector: 'Collector', local: 'Local street' }
 
-function buildRoads(): RoadSeg[] {
-  const segs: RoadSeg[] = []
-  for (let r = 0; r < GRID_Y.length; r++)
-    for (let c = 0; c < GRID_X.length - 1; c++) {
-      const cls = roadClass(true, r)
-      const p = CLASS_PARAMS[cls]
-      segs.push({
-        id: `H${c}_${r}`, name: `${ROAD_NAME[cls]} E–W ${String.fromCharCode(65 + r)} · block ${c + 1}`,
-        a: nodeId(c, r), b: nodeId(c + 1, r), pts: [nodePos(nodeId(c, r)), nodePos(nodeId(c + 1, r))],
-        cls, lanes: p.lanes, capacity: p.capacity, freeSpeed: p.speed, length: GRID_X[c + 1] - GRID_X[c],
-      })
-    }
-  for (let c = 0; c < GRID_X.length; c++)
-    for (let r = 0; r < GRID_Y.length - 1; r++) {
-      const cls = roadClass(false, c)
-      const p = CLASS_PARAMS[cls]
-      segs.push({
-        id: `V${c}_${r}`, name: `${ROAD_NAME[cls]} N–S ${c + 1} · block ${String.fromCharCode(65 + r)}`,
-        a: nodeId(c, r), b: nodeId(c, r + 1), pts: [nodePos(nodeId(c, r)), nodePos(nodeId(c, r + 1))],
-        cls, lanes: p.lanes, capacity: p.capacity, freeSpeed: p.speed, length: GRID_Y[r + 1] - GRID_Y[r],
-      })
-    }
-  return segs
+export function distToPolyline(p: XY, pts: XY[]): number {
+  let best = Infinity
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i]
+    const dx = bx - ax, dy = by - ay
+    const L2 = dx * dx + dy * dy || 1
+    const t = Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2))
+    best = Math.min(best, Math.hypot(p[0] - (ax + dx * t), p[1] - (ay + dy * t)))
+  }
+  return best
 }
 
 // ---------------- Drainage ----------------
@@ -191,10 +196,104 @@ export const WATER_MAINS: Main[] = [
   { id: 'WM-05', name: 'Delivery main PS-02 → zone B', pts: [[-130, -170], [-130, -440], [420, -440], [420, -820]], zone: 'WZ-B', diameterMm: 300 },
 ]
 
+// ---------------- Traffic signals ----------------
+// Signalised junctions are placed where two different main roads (tertiary or higher) meet. Junction nodes closer than 40 m (dual carriageways) share one controller.
+// Fixed-time two-phase plans; timings are assumed, not taken from the city's signal plans.
+export const AMBER_S = 3
+export const ALL_RED_S = 2
+
+export interface SignalApproach {
+  edge: string
+  node: string // junction node the approach enters
+  forward: boolean // travel direction along the edge (a → b)
+  phase: 0 | 1
+  stopS: number // stop-line distance along the edge, in the travel direction (m)
+  heading: number // direction of travel at the stop line (rad, from +x)
+}
+export interface SignalDef {
+  id: string
+  name: string
+  pos: XY
+  nodes: string[]
+  cycle: number // s
+  green: [number, number] // s, phase 0 (main road) and phase 1 (side road)
+  offset: number // s
+  tx: string // transformer supplying the controller (no battery backup in the sample)
+  approaches: SignalApproach[]
+}
+
+function headingInto(s: RoadSeg, forward: boolean): number {
+  const p = forward ? s.pts : [...s.pts].reverse()
+  const a = p[p.length - 2], b = p[p.length - 1]
+  return Math.atan2(b[1] - a[1], b[0] - a[0])
+}
+
+function buildSignals(): SignalDef[] {
+  const inc = new Map<string, RoadSeg[]>()
+  for (const s of ROADS) for (const n of [s.a, s.b]) { if (!inc.has(n)) inc.set(n, []); inc.get(n)!.push(s) }
+  const named = (s: RoadSeg) => (s.name.startsWith('Unnamed') ? `${s.name}#${s.id}` : s.name.replace(/ (Road|Street|Avenue|Drive)$/, ''))
+  const cand: string[] = []
+  for (const [n, segs] of inc) {
+    if (segs.length < 3) continue
+    const major = new Map<string, number>()
+    for (const s of segs) if (HW_RANK[s.hw] >= 3) major.set(named(s), Math.max(major.get(named(s)) ?? 0, HW_RANK[s.hw]))
+    const ranks = [...major.values()].sort((a, b) => b - a)
+    if (ranks.length >= 2 && ranks[0] >= 3 && ranks[1] >= 3) cand.push(n)
+  }
+  // cluster nearby junction nodes into one controller
+  const clusters: string[][] = []
+  const used = new Set<string>()
+  for (const n of cand) {
+    if (used.has(n)) continue
+    const c = [n]; used.add(n)
+    for (const m of cand) if (!used.has(m) && dist(nodePos(n), nodePos(m)) < 45) { c.push(m); used.add(m) }
+    clusters.push(c)
+  }
+  const out: SignalDef[] = []
+  for (const c of clusters) {
+    const inC = new Set(c)
+    const apps: (Omit<SignalApproach, 'phase'> & { rank: number; cap: number; len: number })[] = []
+    for (const n of c) for (const s of inc.get(n) ?? []) {
+      const forward = s.b === n
+      const other = forward ? s.a : s.b
+      if (inC.has(other)) continue // internal link of a dual-carriageway junction
+      if (s.oneway && !forward) continue // one-way leaving the junction
+      apps.push({ edge: s.id, node: n, forward, stopS: Math.max(s.length * 0.35, s.length - 11), heading: headingInto(s, forward), rank: HW_RANK[s.hw], cap: s.oneway ? s.capacity : s.capacity / 2, len: s.length })
+    }
+    if (apps.length < 2) continue
+    const main = [...apps].sort((a, b) => b.rank - a.rank || b.len - a.len)[0]
+    const phaseOf = (h: number): 0 | 1 => {
+      let d = Math.abs(h - main.heading) % Math.PI
+      if (d > Math.PI / 2) d = Math.PI - d
+      return d < Math.PI / 4 ? 0 : 1
+    }
+    const approaches = apps.map(({ rank: _r, cap: _c, len: _l, ...a }) => ({ ...a, phase: phaseOf(a.heading) }))
+    if (!approaches.some((a) => a.phase === 1) || !approaches.some((a) => a.phase === 0)) continue
+    const maxRank = Math.max(...apps.map((a) => a.rank))
+    const cycle = maxRank >= 6 ? 120 : maxRank >= 5 ? 100 : maxRank >= 4 ? 80 : 60
+    const avail = cycle - 2 * (AMBER_S + ALL_RED_S)
+    const cap0 = apps.filter((_, i) => approaches[i].phase === 0).reduce((a, x) => a + x.cap, 0)
+    const cap1 = apps.filter((_, i) => approaches[i].phase === 1).reduce((a, x) => a + x.cap, 0)
+    const g0 = Math.round(Math.max(15, Math.min(avail - 15, (avail * cap0) / (cap0 + cap1))))
+    const pos: XY = [c.reduce((a, n) => a + nodePos(n)[0], 0) / c.length, c.reduce((a, n) => a + nodePos(n)[1], 0) / c.length]
+    const names = [...new Map(c.flatMap((n) => (inc.get(n) ?? []).filter((s) => !s.name.startsWith('Unnamed')).sort((a, b) => HW_RANK[b.hw] - HW_RANK[a.hw]).map((s) => [named(s), s.name] as const))).values()]
+    let tx = TRANSFORMERS[0], bd = Infinity
+    for (const t of TRANSFORMERS) { const d = dist(pos, t.pos); if (d < bd) { bd = d; tx = t } }
+    out.push({ id: '', name: names.length >= 2 ? `${names[0]} / ${names[1]}` : `${names[0] ?? 'Unnamed'} junction`, pos, nodes: c, cycle, green: [g0, avail - g0], offset: 0, tx: tx.id, approaches })
+  }
+  out.sort((a, b) => b.pos[1] - a.pos[1] || a.pos[0] - b.pos[0])
+  out.forEach((s, i) => { s.id = `TL-${String(i + 1).padStart(2, '0')}`; s.offset = Math.floor(hashRandom(i + 1, 77) * s.cycle) })
+  return out
+}
+
+export const SIGNALS: SignalDef[] = buildSignals()
+export const SIGNAL_BY_ID = new Map(SIGNALS.map((s) => [s.id, s]))
+/** Signal approaches keyed by `${edgeId}:${forward ? 'f' : 'b'}`. */
+export const APPROACH_AT = new Map<string, { sig: SignalDef; app: SignalApproach }>()
+for (const sig of SIGNALS) for (const app of sig.approaches) APPROACH_AT.set(`${app.edge}:${app.forward ? 'f' : 'b'}`, { sig, app })
+
 // ---------------- Assets register ----------------
 const A = (label: string, value: number | string, unit?: string): Attr => ({ label, value, unit })
-
-export const ROADS: RoadSeg[] = buildRoads()
 
 function floodCellAt(p: XY): string | undefined {
   return FLOOD_CELLS.find((f) => pointInPolygon(p, f.poly))?.id
@@ -202,24 +301,23 @@ function floodCellAt(p: XY): string | undefined {
 
 // tag road segments that pass through flood cells (sample several points along each)
 for (const s of ROADS) {
-  for (let f = 0.15; f <= 0.85; f += 0.1) {
-    const p: XY = [s.pts[0][0] + (s.pts[1][0] - s.pts[0][0]) * f, s.pts[0][1] + (s.pts[1][1] - s.pts[0][1]) * f]
-    const fc = floodCellAt(p)
+  for (let f = 0.1; f <= 0.9; f += 0.1) {
+    const fc = floodCellAt(pointAlong(s.pts, s.length * f).p)
     if (fc) { s.floodCell = fc; break }
   }
 }
 
 export const TRAFFIC_COUNTERS: { id: string; seg: string }[] = [
-  { id: 'TC-01', seg: 'H2_3' },
-  { id: 'TC-02', seg: 'V3_3' },
-  { id: 'TC-03', seg: 'H4_3' },
-  { id: 'TC-04', seg: 'H1_5' },
+  { id: 'TC-01', seg: nearestRoad([-600, 0], 3) },
+  { id: 'TC-02', seg: nearestRoad([0, 150], 3) },
+  { id: 'TC-03', seg: nearestRoad([600, 0], 6) },
+  { id: 'TC-04', seg: nearestRoad([-1000, 600], 4) },
 ]
 
 export const ENV_STATIONS: { id: string; pos: XY; nearSeg: string }[] = [
-  { id: 'ENV-01', pos: [-600, 40], nearSeg: 'H1_3' },
-  { id: 'ENV-02', pos: [420, 360], nearSeg: 'V4_3' },
-  { id: 'ENV-03', pos: [720, -760], nearSeg: 'H4_1' },
+  { id: 'ENV-01', pos: [-600, 40], nearSeg: nearestRoad([-600, 40], 3) },
+  { id: 'ENV-02', pos: [420, 360], nearSeg: nearestRoad([420, 360], 3) },
+  { id: 'ENV-03', pos: [720, -760], nearSeg: nearestRoad([720, -760], 3) },
 ]
 export const RAIN_GAUGES: { id: string; pos: XY }[] = [
   { id: 'RG-01', pos: [-700, 960] },
@@ -228,18 +326,23 @@ export const RAIN_GAUGES: { id: string; pos: XY }[] = [
 
 // ---------------- Waste ----------------
 export interface CollectionPoint { id: string; node: string; pos: XY; capacityT: number; rateFactor: number; label: string }
-const cpAt = (id: string, c: number, r: number, f: number, label: string): CollectionPoint => ({ id, node: nodeId(c, r), pos: [GRID_X[c] + 22, GRID_Y[r] - 22], capacityT: 1.1, rateFactor: f, label })
+const cpAt = (id: string, x: number, y: number, f: number, label: string): CollectionPoint => {
+  const node = nearestNode([x, y], 1)
+  const [nx, ny] = nodePos(node)
+  return { id, node, pos: [nx + 16, ny - 16], capacityT: 1.1, rateFactor: f, label }
+}
 export const COLLECTION_POINTS: CollectionPoint[] = [
-  cpAt('CP-01', 1, 5, 0.9, 'Residential block NW'),
-  cpAt('CP-02', 2, 4, 1.1, 'Mixed-use block'),
-  cpAt('CP-03', 4, 4, 1.0, 'Commercial strip'),
-  cpAt('CP-04', 5, 2, 0.8, 'Residential block E'),
-  cpAt('CP-05', 4, 1, 0.9, 'Residential block S'),
-  cpAt('CP-06', 2, 1, 1.0, 'Residential block SW'),
-  cpAt('CP-07', 1, 2, 0.85, 'Residential block W'),
-  cpAt('CP-08', 3, 3, 2.0, 'Central market'),
+  cpAt('CP-01', -800, 600, 0.9, 'Residential block NW'),
+  cpAt('CP-02', -400, 300, 1.1, 'Mixed-use block'),
+  cpAt('CP-03', 400, 300, 1.0, 'Commercial strip'),
+  cpAt('CP-04', 800, -300, 0.8, 'Residential block E'),
+  cpAt('CP-05', 400, -600, 0.9, 'Residential block S'),
+  cpAt('CP-06', -400, -600, 1.0, 'Residential block SW'),
+  cpAt('CP-07', -800, -300, 0.85, 'Residential block W'),
+  cpAt('CP-08', 120, 60, 2.0, 'Kariakoo market area'),
 ]
-export const TRANSFER_STATION = { id: 'TS-01', node: nodeId(6, 1), pos: [GRID_X[6] + 40, GRID_Y[1] - 30] as XY }
+const TS_NODE = nearestNode([1150, -650], 3)
+export const TRANSFER_STATION = { id: 'TS-01', node: TS_NODE, pos: [nodePos(TS_NODE)[0] - 30, nodePos(TS_NODE)[1] - 30] as XY }
 export const WASTE_VEHICLES = [
   { id: 'WV-01', route: ['CP-01', 'CP-02', 'CP-08', 'CP-07', 'CP-06'], capacityT: 6 },
   { id: 'WV-02', route: ['CP-03', 'CP-08', 'CP-04', 'CP-05'], capacityT: 6 },
@@ -256,8 +359,8 @@ export const FACILITIES: FacilityDef[] = [
 ]
 
 function segMid(id: string): XY {
-  const s = ROADS.find((r) => r.id === id)!
-  return [(s.pts[0][0] + s.pts[1][0]) / 2 + 18, (s.pts[0][1] + s.pts[1][1]) / 2 + 18]
+  const m = roadMid(ROAD_BY_ID.get(id)!)
+  return [m[0] + 14, m[1] + 14]
 }
 
 export const ASSETS: AssetDef[] = [
@@ -304,7 +407,7 @@ export const ASSETS: AssetDef[] = [
   })),
   ...TRAFFIC_COUNTERS.map<AssetDef>((c) => ({
     id: c.id, name: `Traffic counter ${c.id}`, type: 'Traffic counter', dept: 'transport', pos: segMid(c.seg),
-    attrs: [A('Road segment', c.seg), A('Detection', 'Loop (simulated)')], related: [c.seg], floodCell: ROADS.find((r) => r.id === c.seg)?.floodCell,
+    attrs: [A('Road segment', c.seg), A('Detection', 'Loop (simulated)')], related: [c.seg], floodCell: ROAD_BY_ID.get(c.seg)?.floodCell,
     description: 'Simulated traffic counter on the road segment.',
   })),
   ...ENV_STATIONS.map<AssetDef>((e) => ({
@@ -324,6 +427,12 @@ export const ASSETS: AssetDef[] = [
     attrs: [A('Payload (sample)', v.capacityT, 't'), A('Route', v.route.join(' → ')), A('Shift', '06:00–18:00')],
     related: [...v.route, 'TS-01'], description: 'Simulated vehicle. Position comes from the model, not GPS tracking.',
   })),
+  ...SIGNALS.map<AssetDef>((g) => ({
+    id: g.id, name: `Traffic signal ${g.id} · ${g.name}`, type: 'Traffic signal', dept: 'transport', pos: g.pos,
+    attrs: [A('Control', 'Fixed time, 2 phases'), A('Cycle length (assumed)', g.cycle, 's'), A('Main-road green', g.green[0], 's'), A('Side-road green', g.green[1], 's'), A('Amber / all-red', `${AMBER_S} / ${ALL_RED_S}`, 's'), A('Approaches', g.approaches.length), A('Controller power from', g.tx)],
+    related: [g.tx, ...new Set(g.approaches.map((a) => a.edge))].slice(0, 7), floodCell: floodCellAt(g.pos),
+    description: 'Signalised junction on the real street network. Timings are assumed fixed-time plans; the controller has no battery backup in this sample, so it goes dark when its transformer is out.',
+  })),
   ...FACILITIES.map<AssetDef>((f) => ({
     id: f.id, name: f.name, type: f.kind, dept: 'buildings', pos: f.pos,
     attrs: [A('Floors (sample)', f.floors), A('Floor area (sample)', f.areaM2, 'm²'), A('Supplied by transformer', f.tx), A('Water service zone', f.zone), A('Backup generator', f.backup ? 'Yes (documented in sample)' : 'None recorded')],
@@ -332,19 +441,25 @@ export const ASSETS: AssetDef[] = [
 ]
 
 export const ASSET_BY_ID = new Map(ASSETS.map((a) => [a.id, a]))
-export const ROAD_BY_ID = new Map(ROADS.map((r) => [r.id, r]))
 
-/** Reference corridor used for route-impact analysis (west edge → east edge on the arterial row). */
-export const CORRIDOR = { from: nodeId(0, 3), to: nodeId(6, 3), name: 'West → East cross-town trip' }
+/** A route end point: the nearest major-road node to p, named after its road. */
+function gate(p: XY, label: string, minRank = 3): { id: string; name: string } {
+  const id = nearestNode(p, minRank)
+  const road = ROADS.filter((s) => s.a === id || s.b === id).sort((x, y) => Number(x.name.startsWith('Unnamed')) - Number(y.name.startsWith('Unnamed')) || HW_RANK[y.hw] - HW_RANK[x.hw])[0]
+  return { id, name: `${label} · ${road?.name ?? id}` }
+}
 
 /** Named route end points for the route comparison tool. */
 export const ROUTE_POINTS: { id: string; name: string }[] = [
-  { id: nodeId(0, 3), name: 'West gate' },
-  { id: nodeId(6, 3), name: 'East gate' },
-  { id: nodeId(3, 6), name: 'North gate' },
-  { id: nodeId(3, 0), name: 'South gate' },
-  { id: nodeId(0, 6), name: 'North-west corner' },
-  { id: nodeId(6, 0), name: 'South-east corner' },
-  { id: nodeId(5, 5), name: 'Substation district' },
-  { id: nodeId(1, 1), name: 'South-west estate' },
+  gate([-1250, 0], 'West edge'),
+  gate([1250, 0], 'East edge'),
+  gate([0, 1100], 'North edge'),
+  gate([0, -1100], 'South edge'),
+  gate([-1250, 1100], 'North-west', 6),
+  gate([1250, -1100], 'South-east', 4),
+  gate([600, 0], 'Central junction', 6),
+  gate([-800, -600], 'South-west', 4),
 ]
+
+/** Reference corridor used for route-impact analysis (west edge → east edge). */
+export const CORRIDOR = { from: ROUTE_POINTS[0].id, to: ROUTE_POINTS[1].id, name: 'West → East cross-town trip' }

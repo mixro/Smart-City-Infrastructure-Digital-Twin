@@ -14,7 +14,7 @@ const NOTES: Record<Dept, string> = {
   electrical: 'Loads follow diurnal residential/commercial profiles. Current, loading and top-oil temperature are calculated from simulated load. No switching or protection functions are provided.',
   water: 'Zone-based mass balance: reservoir volume changes with pump inflow minus zone demand. Pressures use a lumped head-loss model, not a pipe network solver.',
   drainage: 'Rational-method runoff per catchment, lagged channel routing, Manning-type depth relation. Overtopping fills flood cells. Illustrative only; not a flood forecast.',
-  transport: 'Segment demand from diurnal profiles; speeds from the BPR function. Flooded segments lose capacity; displaced flow loads adjacent roads. Not a microsimulation.',
+  transport: 'Segment demand from diurnal profiles; speeds from the BPR function. Flooded segments lose capacity; displaced flow loads adjacent roads. Signalised junctions add Webster delay; a signal without power works as an all-way stop. Street geometry is real (OpenStreetMap); flows are not.',
   environment: 'PM2.5 rises with nearby modelled traffic and falls with rain washout. Temperature and humidity follow diurnal curves and respond to rainfall.',
   waste: 'Bins fill with a diurnal generation profile. Vehicles work a 06:00–18:00 shift, drive the road graph using current modelled travel times (so congestion, closures and flooding slow or divert them), collect for 4 minutes per stop and unload at TS-01. Positions are modelled, not GPS.',
   buildings: 'Facility demand follows use-type profiles. Each facility depends on its transformer and water zone: if the transformer is out it runs on a documented backup generator or loses power; low zone pressure degrades water supply. Occupancy and ownership are not inferred.',
@@ -56,6 +56,7 @@ function charts(dept: Dept, h: History) {
 
 function assetTone(w: World, id: string, sev: Map<string, number>): ['ok' | 'warn' | 'alarm' | 'off' | 'muted', string] {
   if (w.tx[id] && !w.tx[id].energized) return ['off', 'De-energized']
+  if (w.signals[id]?.dark) return ['off', 'Dark (no power)']
   if (w.facilities[id]) { const f = w.facilities[id]; if (f.supply === 'none') return ['off', 'No power']; if (f.supply === 'backup') return ['warn', 'On backup'] }
   if (w.waste.vehicles[id]) { const v = w.waste.vehicles[id]; return v.status === 'blocked' ? ['alarm', 'Blocked'] : v.status === 'idle' ? ['muted', 'Idle'] : ['ok', v.status] }
   if (id === 'PS-02' && !w.ps02.running) return ['off', w.ps02.status]

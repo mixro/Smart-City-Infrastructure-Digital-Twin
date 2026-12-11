@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useOps, type Condition, type Priority } from '../store/ops'
 import { X, MapPin, Link2, FlaskConical, Wrench, ShieldAlert, Construction } from 'lucide-react'
 import { useSim, useWorld, type Selection } from '../store/sim'
-import { ASSET_BY_ID, DEPT_LABEL, FLOOD_CELLS, ROAD_BY_ID, ROADS, type Attr, type Dept } from '../engine/city'
+import { ASSET_BY_ID, DEPT_LABEL, FLOOD_CELLS, HW_LABEL, ROAD_BY_ID, ROADS, roadMid, type Attr, type Dept } from '../engine/city'
 import { readingsFor } from '../engine/telemetry'
 import { activeAlerts } from '../engine/model'
 import { toLngLat, polygonArea } from '../engine/geo'
@@ -22,9 +22,9 @@ function infoFor(sel: NonNullable<Selection>): Info | null {
     const r = ROAD_BY_ID.get(sel.id)
     if (!r) return null
     return {
-      id: r.id, name: r.name, type: `Road segment · ${r.cls}`, dept: 'transport', pos: [(r.pts[0][0] + r.pts[1][0]) / 2, (r.pts[0][1] + r.pts[1][1]) / 2],
-      attrs: [{ label: 'Length', value: r.length, unit: 'm' }, { label: 'Lanes (sample)', value: r.lanes }, { label: 'Design capacity (sample)', value: r.capacity, unit: 'veh/h' }, { label: 'Free-flow speed', value: r.freeSpeed, unit: 'km/h' }, { label: 'In flood-prone cell', value: r.floodCell ?? 'No' }],
-      related: r.floodCell ? [r.floodCell] : [], description: 'Schematic road segment. Speeds and flows come from the simplified traffic model.',
+      id: r.id, name: r.name, type: `${HW_LABEL[r.hw]} · ${r.cls}`, dept: 'transport', pos: roadMid(r),
+      attrs: [{ label: 'Length', value: Math.round(r.length), unit: 'm' }, { label: 'Traffic', value: r.oneway ? 'One-way' : 'Two-way' }, { label: 'Lanes (assumed)', value: r.lanes }, { label: 'Design capacity (sample)', value: r.capacity, unit: 'veh/h' }, { label: 'Free-flow speed', value: r.freeSpeed, unit: 'km/h' }, { label: 'In flood-prone cell', value: r.floodCell ?? 'No' }],
+      related: r.floodCell ? [r.floodCell] : [], description: 'Real street geometry from OpenStreetMap. Lanes, capacity, speeds and flows are assumed or modelled, not measured.',
     }
   }
   const f = FLOOD_CELLS.find((x) => x.id === sel.id)

@@ -150,6 +150,14 @@ export function readingsFor(w: World, id: string): Reading[] {
       r(w, id, 'energy', 'Energy since start', f.energyKWh, 'kWh', { decimals: 0, mode: 'calculated', formula: 'E = Σ P·Δt' }),
     ]
   }
+  if (id.startsWith('TL-')) {
+    const g = w.signals[id]
+    if (!g) return []
+    return [
+      r(w, id, 'status', 'Controller', g.dark ? 'Dark (no power)' : 'Operating, fixed time', ''),
+      r(w, id, 'delay', 'Worst approach delay', g.delay, 's/veh', { decimals: 0, mode: 'calculated', formula: g.dark ? 'all-way stop: 30 s + 90 s × v/c' : 'Webster: d = 0.5·C·(1 − g/C)² / (1 − x·g/C)' }),
+    ]
+  }
   const seg = ROAD_BY_ID.get(id)
   if (seg) {
     const s = w.segs[id]

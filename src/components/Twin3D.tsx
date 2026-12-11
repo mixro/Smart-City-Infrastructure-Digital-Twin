@@ -1,35 +1,26 @@
 /**
  * 3D twin view (React Three Fiber). Same local frame as the map: three.x = east, three.z = −north.
- * Building massing is PROCEDURAL and schematic; water levels use vertical exaggeration.
+ * Streets and building footprints come from OpenStreetMap (via Overture Maps); utility networks are schematic;
+ * water levels use vertical exaggeration.
  */
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, Line } from '@react-three/drei'
 import * as THREE from 'three'
-import { ASSETS, FACILITIES, WASTE_VEHICLES, COLLECTION_POINTS, TRANSFER_STATION, FEEDERS, FLOOD_CELLS, GRID_X, GRID_Y, REACHES, RESERVOIR, ROADS, TRANSFORMERS, WATER_MAINS, nodeId, nodePos } from '../engine/city'
-import { dist, pointInPolygon, type XY } from '../engine/geo'
+import { ASSETS, FACILITIES, WASTE_VEHICLES, COLLECTION_POINTS, TRANSFER_STATION, FEEDERS, FLOOD_CELLS, HW_RANK, REACHES, RESERVOIR, ROADS, ROAD_BY_ID, SIGNALS, TRANSFORMERS, WATER_MAINS, nodePos, type RoadSeg } from '../engine/city'
+import { dist, pointAlong, type XY } from '../engine/geo'
+import { aspectAt } from '../engine/signals'
 import { hashRandom } from '../engine/rng'
 import { localHour } from '../engine/model'
 import { useSim, viewWorld } from '../store/sim'
 import { useOps } from '../store/ops'
 import { SEVERITY_COLOR } from '../lib/theme'
-import { updateVehicles, vehicles } from '../lib/vehicles'
+import { signalClock, updateVehicles, vehicles } from '../lib/vehicles'
 import { CONGESTION_COLOR, DEPT_COLOR, fillColor } from '../lib/theme'
 
 const V3 = ([x, y]: XY, h = 0) => new THREE.Vector3(x, h, -y)
 const WATER_EXAG = 12
 const world = () => viewWorld()
-
-function distToPolyline(p: XY, pts: XY[]) {
-  let best = Infinity
-  for (let i = 1; i < pts.length; i++) {
-    const [ax, ay] = pts[i - 1], [bx, by] = pts[i]
-    const dx = bx - ax, dy = by - ay
-    const t = Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / (dx * dx + dy * dy || 1)))
-    best = Math.min(best, Math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy))
-  }
-  return best
-}
 
 // ---------------------------------------------------------------- lighting
 function Lighting() {
@@ -74,40 +65,100 @@ function Ground() {
   )
 }
 
+// Road ribbons follow the real street centrelines. One merged mesh, coloured per segment by congestion.
+const ROAD_HALF_WIDTH = (s: RoadSeg) => (s.oneway ? s.lanes * 1.75 + 0.8 : s.lanes * 1.75 + 1.2) + (s.hw === 'trunk' ? 1.5 : 0)
+const ASPHALT = new THREE.Color('#2a3344')
+
+function buildRoadGeometry() {
+  const pos: number[] = [], faceSeg: string[] = [], segRange = new Map<string, [number, number]>()
+  for (const s of ROADS) {
+    const hw = ROAD_HALF_WIDTH(s)
+    const start = pos.length / 3
+    const n = s.pts.length
+    const left: XY[] = [], right: XY[] = []
+    for (let i = 0; i < n; i++) {
+      const p = s.pts[i]
+      const a = s.pts[Math.max(0, i - 1)], b = s.pts[Math.min(n - 1, i + 1)]
+      let dx = b[0] - a[0], dy = b[1] - a[1]
+      const L = Math.hypot(dx, dy) || 1
+      dx /= L; dy /= L
+      left.push([p[0] - dy * hw, p[1] + dx * hw]); right.push([p[0] + dy * hw, p[1] - dx * hw])
+    }
+    for (let i = 1; i < n; i++) {
+      const quad = [left[i - 1], right[i - 1], right[i], left[i - 1], right[i], left[i]]
+      for (const q of quad) pos.push(q[0], 0.35, -q[1])
+      faceSeg.push(s.id, s.id)
+    }
+    segRange.set(s.id, [start, pos.length / 3])
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.length).fill(0.2), 3))
+  g.computeVertexNormals()
+  // junction pads hide the seams where ribbons meet
+  const pads: number[] = []
+  const padR = new Map<string, number>()
+  for (const s of ROADS) for (const n of [s.a, s.b]) padR.set(n, Math.max(padR.get(n) ?? 0, ROAD_HALF_WIDTH(s)))
+  for (const [n, r] of padR) {
+    const [x, y] = nodePos(n)
+    for (let k = 0; k < 12; k++) {
+      const a0 = (k / 12) * Math.PI * 2, a1 = ((k + 1) / 12) * Math.PI * 2
+      pads.push(x, 0.3, -y, x + Math.cos(a0) * r, 0.3, -(y + Math.sin(a0) * r), x + Math.cos(a1) * r, 0.3, -(y + Math.sin(a1) * r))
+    }
+  }
+  const pg = new THREE.BufferGeometry()
+  pg.setAttribute('position', new THREE.Float32BufferAttribute(pads, 3))
+  pg.computeVertexNormals()
+  // dashed centre lines on two-way main roads
+  const lines: number[] = []
+  for (const s of ROADS) {
+    if (s.oneway || HW_RANK[s.hw] < 3) continue
+    for (let d = 6; d < s.length - 6; d += 9) {
+      const a = pointAlong(s.pts, d).p, b = pointAlong(s.pts, Math.min(s.length - 6, d + 4)).p
+      lines.push(a[0], 0.45, -a[1], b[0], 0.45, -b[1])
+    }
+  }
+  const lg = new THREE.BufferGeometry()
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3))
+  return { g, pg, lg, faceSeg, segRange }
+}
+
 function Roads() {
-  const mats = useRef<Record<string, THREE.MeshStandardMaterial>>({})
+  const { g, pg, lg, faceSeg, segRange } = useMemo(buildRoadGeometry, [])
   const tmp = useMemo(() => new THREE.Color(), [])
   const last = useRef(0)
   useFrame(({ clock }) => {
     if (clock.elapsedTime - last.current < 0.25) return
     last.current = clock.elapsedTime
     const w = world()
+    const col = g.getAttribute('color') as THREE.BufferAttribute
+    const pulse = 0.5 + 0.5 * Math.sin(clock.elapsedTime * 6)
     for (const s of ROADS) {
-      const m = mats.current[s.id]
-      if (!m) continue
       const lvl = w.segs[s.id].level
       tmp.set(CONGESTION_COLOR[lvl])
-      m.emissive.copy(tmp).multiplyScalar(lvl === 'closed' ? 0.5 + 0.3 * Math.sin(clock.elapsedTime * 6) : 0.22)
+      const mix = lvl === 'closed' ? 0.4 + 0.5 * pulse : lvl === 'free' ? 0.28 : 0.6
+      tmp.lerpColors(ASPHALT, tmp, mix)
+      const [a, b] = segRange.get(s.id)!
+      for (let i = a; i < b; i++) col.setXYZ(i, tmp.r, tmp.g, tmp.b)
     }
+    col.needsUpdate = true
   })
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    if (e.faceIndex == null) return
+    e.stopPropagation()
+    const id = faceSeg[e.faceIndex]
+    const st = useSim.getState()
+    if (st.pickRoads) st.toggleRoadClosure(id); else st.select({ kind: 'road', id })
+  }
   return (
     <group>
-      {ROADS.map((s) => {
-        const horiz = s.pts[0][1] === s.pts[1][1]
-        const width = s.lanes * 4 + 6
-        const mid: XY = [(s.pts[0][0] + s.pts[1][0]) / 2, (s.pts[0][1] + s.pts[1][1]) / 2]
-        return (
-          <mesh key={s.id} position={V3(mid, 0.3)} onClick={(e) => { e.stopPropagation(); const st = useSim.getState(); if (st.pickRoads) st.toggleRoadClosure(s.id); else st.select({ kind: 'road', id: s.id }) }}>
-            <boxGeometry args={horiz ? [s.length + width, 0.6, width] : [width, 0.6, s.length + width]} />
-            <meshStandardMaterial ref={(m) => { if (m) mats.current[s.id] = m }} color="#1b2638" roughness={0.9} emissive="#22c55e" emissiveIntensity={1} />
-          </mesh>
-        )
-      })}
+      <mesh geometry={pg}><meshStandardMaterial color={ASPHALT} roughness={0.95} side={THREE.DoubleSide} /></mesh>
+      <mesh geometry={g} onClick={onClick}><meshStandardMaterial vertexColors roughness={0.85} side={THREE.DoubleSide} emissive="#ffffff" emissiveIntensity={0.02} /></mesh>
+      <lineSegments geometry={lg}><lineBasicMaterial color="#e5e7eb" transparent opacity={0.55} /></lineSegments>
     </group>
   )
 }
 
-/** Red/white barriers at both ends of scenario-closed roads. */
 function Barriers() {
   const closures = useSim((st) => (st.tick, Object.keys(viewWorld().inputs.roadClosures).join()))
   useSim((st) => st.tick)
@@ -115,23 +166,22 @@ function Barriers() {
   return (
     <group>
       {ids.flatMap((id) => {
-        const s = ROADS.find((r) => r.id === id)
+        const s = ROAD_BY_ID.get(id)
         if (!s) return []
-        const [a, b] = s.pts
-        const L = s.length
-        const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L
-        const horiz = a[1] === b[1]
-        return [30, L - 30].map((d, k) => (
-          <group key={`${id}-${k}`} position={V3([a[0] + ux * d, a[1] + uy * d], 0)} rotation-y={horiz ? Math.PI / 2 : 0}>
-            {[-8, 0, 8].map((o, j) => <mesh key={j} position={[o, 3, 0]}><boxGeometry args={[6.5, 3, 1.5]} /><meshStandardMaterial color={j % 2 ? '#f8fafc' : '#dc2626'} emissive={j % 2 ? '#94a3b8' : '#dc2626'} emissiveIntensity={0.5} /></mesh>)}
-          </group>
-        ))
+        const d0 = Math.min(20, s.length * 0.25)
+        return [d0, s.length - d0].map((d, k) => {
+          const { p, heading } = pointAlong(s.pts, d)
+          return (
+            <group key={`${id}-${k}`} position={V3(p, 0)} rotation-y={heading + Math.PI / 2}>
+              {[-4, 0, 4].map((o, j) => <mesh key={j} position={[o, 1.6, 0]}><boxGeometry args={[3.6, 1.6, 0.8]} /><meshStandardMaterial color={j % 2 ? '#f8fafc' : '#dc2626'} emissive={j % 2 ? '#94a3b8' : '#dc2626'} emissiveIntensity={0.5} /></mesh>)}
+            </group>
+          )
+        })
       })}
     </group>
   )
 }
 
-/** Pulsing beacons over open incidents. */
 function IncidentBeacons() {
   const incidents = useOps((s) => s.incidents)
   const refs = useRef<THREE.Mesh[]>([])
@@ -255,60 +305,109 @@ function windowTexture() {
   return t
 }
 
+type Footprint = [number, number, number, number, number, number] // cx, cy, length, width, angle, height (0 = unknown)
+
 function Buildings() {
   const ref = useRef<THREE.InstancedMesh>(null)
   const mat = useRef<THREE.MeshStandardMaterial>(null)
-  const lots = useMemo(() => {
-    const out: { x: number; y: number; w: number; d: number; h: number; tint: number }[] = []
-    const avoid: XY[] = ASSETS.map((a) => a.pos)
-    let i = 0
-    for (let c = 0; c < GRID_X.length - 1; c++) for (let r = 0; r < GRID_Y.length - 1; r++) {
-      const x0 = GRID_X[c] + 26, x1 = GRID_X[c + 1] - 26, y0 = GRID_Y[r] + 26, y1 = GRID_Y[r + 1] - 26
-      const nx = 4, ny = 3
-      for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) {
-        i++
-        const cw = (x1 - x0) / nx, ch = (y1 - y0) / ny
-        const p: XY = [x0 + cw * (a + 0.5), y0 + ch * (b + 0.5)]
-        if (hashRandom(i, 1) < 0.18) continue
-        if (FLOOD_CELLS.some((f) => pointInPolygon(p, f.poly))) continue
-        if (REACHES.some((rc) => distToPolyline(p, rc.pts) < 55)) continue
-        if (avoid.some((q) => dist(p, q) < 60)) continue
-        const core = Math.max(0, 1 - Math.hypot(p[0] - 250, p[1] - 150) / 1100)
-        const h = 8 + hashRandom(i, 2) * 18 + Math.pow(hashRandom(i, 3), 3) * 110 * core * core
-        out.push({ x: p[0], y: p[1], w: cw * (0.55 + hashRandom(i, 4) * 0.35), d: ch * (0.55 + hashRandom(i, 5) * 0.35), h, tint: hashRandom(i, 6) })
-      }
-    }
-    return out
+  const [lots, setLots] = useState<Footprint[]>([])
+  useEffect(() => {
+    let alive = true
+    import('../data/buildings.json').then((m) => {
+      if (!alive) return
+      const avoid: XY[] = [...FACILITIES.map((f) => f.pos), RESERVOIR.pos, TRANSFER_STATION.pos]
+      setLots((m.default as unknown as { b: Footprint[] }).b.filter((b) => !avoid.some((q) => dist([b[0], b[1]], q) < 35)))
+    })
+    return () => { alive = false }
   }, [])
   const tex = useMemo(windowTexture, [])
-  useMemo(() => {
-    requestAnimationFrame(() => {
-      const m = ref.current
-      if (!m) return
-      const o = new THREE.Object3D()
-      const col = new THREE.Color()
-      lots.forEach((l, k) => {
-        o.position.set(l.x, l.h / 2, -l.y)
-        o.scale.set(l.w, l.h, l.d)
-        o.updateMatrix()
-        m.setMatrixAt(k, o.matrix)
-        col.setHSL(0.6, 0.14, 0.28 + l.tint * 0.16)
-        m.setColorAt(k, col)
-      })
-      m.instanceMatrix.needsUpdate = true
-      if (m.instanceColor) m.instanceColor.needsUpdate = true
+  useEffect(() => {
+    const m = ref.current
+    if (!m || !lots.length) return
+    const o = new THREE.Object3D()
+    const col = new THREE.Color()
+    lots.forEach((l, k) => {
+      const h = l[5] > 0 ? l[5] : 3.4 + Math.floor(hashRandom(k, 2) * 3) * 3.2
+      o.position.set(l[0], h / 2, -l[1])
+      o.rotation.set(0, l[4], 0)
+      o.scale.set(Math.max(2, l[2]), h, Math.max(2, l[3]))
+      o.updateMatrix()
+      m.setMatrixAt(k, o.matrix)
+      col.setHSL(0.6, 0.1, 0.3 + hashRandom(k, 6) * 0.14 + Math.min(0.12, h / 400))
+      m.setColorAt(k, col)
     })
+    m.count = lots.length
+    m.instanceMatrix.needsUpdate = true
+    if (m.instanceColor) m.instanceColor.needsUpdate = true
+    m.computeBoundingSphere()
   }, [lots])
   useFrame(() => {
     const h = localHour(world().t)
     const night = h < 6.3 || h > 18.3 ? 1 : h < 7 ? (7 - h) / 0.7 : h > 17.6 ? (h - 17.6) / 0.7 : 0
     if (mat.current) mat.current.emissiveIntensity = 0.08 + 0.9 * night
   })
+  if (!lots.length) return null
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, lots.length]}>
       <boxGeometry args={[1, 1, 1]} />
-      <meshStandardMaterial ref={mat} emissiveMap={tex} emissive="#ffd9a0" emissiveIntensity={0.2} roughness={0.7} metalness={0.2} />
+      <meshStandardMaterial ref={mat} emissiveMap={tex} emissive="#ffd9a0" emissiveIntensity={0.2} roughness={0.75} metalness={0.15} />
     </instancedMesh>
+  )
+}
+
+// ---------------------------------------------------------------- traffic signals
+/** One signal head per approach, on a pole at the stop line (left kerb, as in Tanzania). Lamps show the live aspect. */
+function TrafficSignals() {
+  const heads = useMemo(() => SIGNALS.flatMap((sig) => sig.approaches.map((app) => {
+    const s = ROAD_BY_ID.get(app.edge)!
+    const { p } = pointAlong(app.forward ? s.pts : [...s.pts].reverse(), app.stopS)
+    const off = ROAD_HALF_WIDTH(s) + 1.2
+    // left of the direction of travel
+    const pos: XY = [p[0] - Math.sin(app.heading) * off, p[1] + Math.cos(app.heading) * off]
+    return { sig, app, pos }
+  })), [])
+  const lamps = useRef<THREE.InstancedMesh>(null)
+  const col = useMemo(() => new THREE.Color(), [])
+  const o = useMemo(() => new THREE.Object3D(), [])
+  const placed = useRef(false)
+  useFrame(({ clock }) => {
+    const m = lamps.current
+    if (!m) return
+    if (!placed.current) {
+      heads.forEach((h, k) => {
+        for (let j = 0; j < 3; j++) {
+          o.position.set(h.pos[0], 7.6 - j * 1.1, -h.pos[1])
+          o.rotation.set(0, h.app.heading, 0)
+          o.updateMatrix()
+          m.setMatrixAt(k * 3 + j, o.matrix)
+        }
+      })
+      m.instanceMatrix.needsUpdate = true
+      placed.current = true
+    }
+    const w = world()
+    heads.forEach((h, k) => {
+      const a = aspectAt(h.sig, h.app.phase, signalClock.t, w.signals[h.sig.id]?.dark)
+      const flash = a === 'off' && Math.sin(clock.elapsedTime * 6) > 0
+      m.setColorAt(k * 3, col.set(a === 'R' ? '#ff2a2a' : '#2a0c0c'))
+      m.setColorAt(k * 3 + 1, col.set(a === 'Y' || flash ? '#ffb020' : '#2a1d05'))
+      m.setColorAt(k * 3 + 2, col.set(a === 'G' ? '#22ff77' : '#062a14'))
+    })
+    if (m.instanceColor) m.instanceColor.needsUpdate = true
+  })
+  return (
+    <group>
+      {heads.map((h, k) => (
+        <group key={k} position={V3(h.pos)} rotation-y={h.app.heading} onClick={(e) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: h.sig.id }) }}>
+          <mesh position={[0, 3.6, 0]}><cylinderGeometry args={[0.18, 0.22, 7.2, 6]} /><meshStandardMaterial color="#9ca3af" metalness={0.6} roughness={0.4} /></mesh>
+          <mesh position={[0.35, 6.5, 0]}><boxGeometry args={[0.7, 3.6, 1.2]} /><meshStandardMaterial color="#111827" /></mesh>
+        </group>
+      ))}
+      <instancedMesh ref={lamps} args={[undefined, undefined, heads.length * 3]} frustumCulled={false}>
+        <sphereGeometry args={[0.48, 10, 10]} />
+        <meshBasicMaterial toneMapped={false} />
+      </instancedMesh>
+    </group>
   )
 }
 
@@ -317,9 +416,11 @@ function Streetlights() {
   const ref = useRef<THREE.InstancedMesh>(null)
   const nodes = useMemo(() => {
     const out: { p: XY; tx: string }[] = []
-    for (let c = 0; c < GRID_X.length; c++) for (let r = 0; r < GRID_Y.length; r++) {
-      const p = nodePos(nodeId(c, r))
-      for (const off of [[14, 14], [-14, -14]] as XY[]) {
+    const lit = new Set<string>()
+    for (const s of ROADS) if (HW_RANK[s.hw] >= 3) { lit.add(s.a); lit.add(s.b) }
+    for (const n of lit) {
+      const p = nodePos(n)
+      for (const off of [[9, 9]] as XY[]) {
         const q: XY = [p[0] + off[0], p[1] + off[1]]
         let best = TRANSFORMERS[0], bd = Infinity
         for (const t of TRANSFORMERS) { const d = dist(q, t.pos); if (d < bd) { bd = d; best = t } }
@@ -518,7 +619,7 @@ function Vehicles() {
   const ref = useRef<THREE.InstancedMesh>(null)
   const o = useMemo(() => new THREE.Object3D(), [])
   const col = useMemo(() => new THREE.Color(), [])
-  const MAX = 340
+  const MAX = 440
   useFrame((_, dt) => {
     const st = useSim.getState()
     updateVehicles(viewWorld(), Math.min(0.1, dt), st.running)
@@ -527,10 +628,10 @@ function Vehicles() {
     const night = (() => { const h = localHour(viewWorld().t); return h < 6.3 || h > 18.3 })()
     vehicles.forEach((v, i) => {
       if (i >= MAX) return
-      o.position.set(v.x, 2.2, -v.y)
+      o.position.set(v.x, 1.4, -v.y)
       o.rotation.set(0, v.heading, 0)
       const big = v.kind < 2
-      o.scale.set(big ? 13 : 8, big ? 5 : 3.2, big ? 4.6 : 4)
+      o.scale.set(big ? 11 : 5, big ? 3.2 : 1.7, big ? 2.8 : 2.1)
       o.updateMatrix()
       m.setMatrixAt(i, o.matrix)
       col.set(night ? (v.kind % 2 ? '#fde68a' : '#fca5a5') : big ? '#fbbf24' : ['#e2e8f0', '#93c5fd', '#cbd5e1', '#f8fafc'][v.kind % 4])
@@ -608,7 +709,7 @@ function Pins() {
   })
   return (
     <group>
-      {ASSETS.filter((a) => a.type !== 'Stormwater channel').map((a) => {
+      {ASSETS.filter((a) => a.type !== 'Stormwater channel' && a.type !== 'Traffic signal').map((a) => {
         const h = pinHeight(a.id)
         return (
           <group key={a.id} position={V3(a.pos)} ref={(g) => { if (g && a.id.startsWith('WV-')) groups.current[a.id] = g }}>
@@ -638,6 +739,7 @@ export default function Twin3D() {
         <Barriers />
         <Buildings />
         <Streetlights />
+        <TrafficSignals />
         <Drainage />
         <Floods />
         <WaterNet />
@@ -649,12 +751,12 @@ export default function Twin3D() {
         <WasteTrucks />
         <Pins />
         <IncidentBeacons />
-        <OrbitControls makeDefault enableDamping dampingFactor={0.08} maxPolarAngle={1.38} minDistance={150} maxDistance={5200} target={[0, 0, 0]} />
+        <OrbitControls makeDefault enableDamping dampingFactor={0.08} maxPolarAngle={1.38} minDistance={40} maxDistance={5200} target={[0, 0, 0]} />
       </Canvas>
       <div className="pin-label pin-float" ref={(el) => { label.el = el }} style={{ display: 'none' }} />
       <div className="twin-note">
-        <b>3D twin · schematic</b>
-        <span>Procedural building massing, not surveyed geometry. Water levels exaggerated ×{WATER_EXAG} vertically. Drag to orbit, right-drag to pan, scroll to zoom.</span>
+        <b>3D twin</b>
+        <span>Real streets and building footprints from OpenStreetMap; heights from mapped floor counts where known, otherwise estimated. Utility networks are schematic. Water levels exaggerated ×{WATER_EXAG} vertically. Drag to orbit, right-drag to pan, scroll to zoom.</span>
       </div>
     </div>
   )

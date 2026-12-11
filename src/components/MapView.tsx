@@ -3,7 +3,7 @@ import * as maplibregl from 'maplibre-gl'
 import { type GeoJSONSource, type Map as MLMap, type StyleSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
-import { ASSETS, ROAD_BY_ID } from '../engine/city'
+import { ASSETS, ROAD_BY_ID, roadMid } from '../engine/city'
 import { ORIGIN, toLngLat } from '../engine/geo'
 import { activeAlerts } from '../engine/model'
 import { SEVERITY_ORDER } from '../engine/alerts'
@@ -40,7 +40,8 @@ const LAYER_GROUPS: Record<LayerId, string[]> = {
   zones: ['tw-zones-fill', 'tw-zones-line'],
   catchments: ['tw-catch-line'],
   flood: ['tw-flood-fill', 'tw-flood-line'],
-  roads: ['tw-roads-casing', 'tw-roads', 'tw-roads-closed'],
+  roads: ['tw-roads-casing', 'tw-roads', 'tw-roads-closed', 'tw-oneway'],
+  signals: ['tw-signal-junction', 'tw-signal-heads'],
   corridor: ['tw-corridor-base', 'tw-corridor', 'tw-route-nodes'],
   drainage: ['tw-drain-bed', 'tw-drain-flow'],
   water: ['tw-water-bed', 'tw-water-flow'],
@@ -56,6 +57,17 @@ const DASH_FRAMES = [
   [0, 4, 3], [0.5, 4, 2.5], [1, 4, 2], [1.5, 4, 1.5], [2, 4, 1], [2.5, 4, 0.5], [3, 4, 0],
   [0, 0.5, 3, 3.5], [0, 1, 3, 3], [0, 1.5, 3, 2.5], [0, 2, 3, 2], [0, 2.5, 3, 1.5], [0, 3, 3, 1], [0, 3.5, 3, 0.5],
 ]
+
+/** Small one-way arrow drawn on a canvas (no sprite sheet needed). */
+function arrowImage(): ImageData {
+  const c = document.createElement('canvas')
+  c.width = 28; c.height = 16
+  const g = c.getContext('2d')!
+  g.strokeStyle = '#e2e8f0'; g.fillStyle = '#e2e8f0'; g.lineWidth = 2.2
+  g.beginPath(); g.moveTo(3, 8); g.lineTo(19, 8); g.stroke()
+  g.beginPath(); g.moveTo(25, 8); g.lineTo(17, 3); g.lineTo(17, 13); g.closePath(); g.fill()
+  return g.getImageData(0, 0, 28, 16)
+}
 
 export default function MapView() {
   const el = useRef<HTMLDivElement>(null)
@@ -100,6 +112,7 @@ export default function MapView() {
           lastT = now
           updateVehicles(viewWorld(), dt, st.running)
           if (st.layers.vehicles) (map!.getSource('vehicles') as GeoJSONSource)?.setData(G.vehiclesFC())
+          if (st.layers.signals) (map!.getSource('signalHeads') as GeoJSONSource)?.setData(G.signalHeadsFC(viewWorld()))
           const vw = viewWorld()
           for (const [id, mk] of movers.current) { const v = vw.waste.vehicles[id]; if (v) mk.setLngLat(toLngLat(v.pos)) }
           if (now - lastData > 250) { lastData = now; refresh(map!) }
@@ -128,7 +141,7 @@ export default function MapView() {
     if (!map || !selection) return
     let target: [number, number] | null = null
     if (selection.kind === 'asset') { const a = ASSETS.find((x) => x.id === selection.id); if (a) target = toLngLat(a.pos) }
-    if (selection.kind === 'road') { const r = ROAD_BY_ID.get(selection.id); if (r) target = toLngLat([(r.pts[0][0] + r.pts[1][0]) / 2, (r.pts[0][1] + r.pts[1][1]) / 2]) }
+    if (selection.kind === 'road') { const r = ROAD_BY_ID.get(selection.id); if (r) target = toLngLat(roadMid(r)) }
     if (target) map.easeTo({ center: target, zoom: Math.max(map.getZoom(), 15), duration: 900 })
   }, [selection])
 
@@ -145,14 +158,22 @@ export default function MapView() {
     map.addSource('routeNodes', { type: 'geojson', data: G.routeNodesFC(w) })
     map.addSource('wasteRoutes', { type: 'geojson', data: G.wasteRoutesFC(w) })
     map.addSource('vehicles', { type: 'geojson', data: G.vehiclesFC() })
+    map.addSource('signals', { type: 'geojson', data: G.signalsFC(w) })
+    map.addSource('signalHeads', { type: 'geojson', data: G.signalHeadsFC(w) })
+    map.addImage('tw-arrow', arrowImage(), { pixelRatio: 2 })
 
     map.addLayer({ id: 'tw-zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['case', ['==', ['get', 'low'], 1], 0.22, 0.06] } })
     map.addLayer({ id: 'tw-zones-line', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'color'], 'line-width': 1.2, 'line-opacity': 0.6, 'line-dasharray': [4, 3] } })
     map.addLayer({ id: 'tw-catch-line', type: 'line', source: 'catchments', paint: { 'line-color': '#2dd4bf', 'line-width': 1, 'line-opacity': 0.55, 'line-dasharray': [2, 2] } })
     map.addLayer({ id: 'tw-flood-fill', type: 'fill', source: 'flood', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0 } })
     map.addLayer({ id: 'tw-flood-line', type: 'line', source: 'flood', paint: { 'line-color': ['case', ['>', ['get', 'depth'], 0.3], '#ef4444', ['>', ['get', 'depth'], 0.05], '#60a5fa', '#334155'], 'line-width': ['case', ['>', ['get', 'depth'], 0.05], 2, 1], 'line-dasharray': [3, 2] } })
-    map.addLayer({ id: 'tw-roads-casing', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f172a', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, ['*', ['get', 'width'], 0.9], 17, ['*', ['get', 'width'], 3.2]] } })
-    map.addLayer({ id: 'tw-roads', type: 'line', source: 'roads', layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, ['*', ['get', 'width'], 0.45], 17, ['*', ['get', 'width'], 1.8]] } })
+    // street hierarchy styled like a web map: casing + fill, widths by road class; free-flowing minor streets stay neutral
+    const zw = (k13: number, k17: number): maplibregl.ExpressionSpecification => ['interpolate', ['exponential', 1.6], ['zoom'], 13, ['*', ['get', 'width'], k13], 18, ['*', ['get', 'width'], k17]]
+    map.addLayer({ id: 'tw-roads-casing', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'rank'] }, paint: { 'line-color': '#070d18', 'line-opacity': 0.9, 'line-width': zw(0.9, 6.2) } })
+    map.addLayer({ id: 'tw-roads', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'rank'] }, paint: {
+      'line-color': ['case', ['all', ['==', ['get', 'level'], 'free'], ['<', ['get', 'rank'], 3]], '#56657d', ['get', 'color']],
+      'line-opacity': 0.92, 'line-width': zw(0.55, 4.6) } })
+    map.addLayer({ id: 'tw-oneway', type: 'symbol', source: 'roads', minzoom: 15.3, filter: ['==', ['get', 'oneway'], 1], layout: { 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-image': 'tw-arrow', 'icon-size': ['interpolate', ['linear'], ['zoom'], 15.3, 0.55, 18, 1], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' }, paint: { 'icon-opacity': 0.75 } })
     map.addLayer({ id: 'tw-roads-closed', type: 'line', source: 'roads', filter: ['==', ['get', 'user'], 1], paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 3, 17, 9], 'line-dasharray': [0.6, 0.6], 'line-opacity': 0.9 } })
     map.addLayer({ id: 'tw-corridor-base', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'base'], paint: { 'line-color': '#e2e8f0', 'line-width': 2, 'line-opacity': 0.5, 'line-dasharray': [1, 2] } })
     map.addLayer({ id: 'tw-corridor', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'now'], paint: { 'line-color': '#f8fafc', 'line-width': 1.5, 'line-opacity': 0.8, 'line-gap-width': 6, 'line-blur': 0.5 } })
@@ -167,7 +188,16 @@ export default function MapView() {
     map.addLayer({ id: 'tw-water-flow', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'flowing'], 1], '#38bdf8', '#475569'], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
     map.addLayer({ id: 'tw-power', type: 'line', source: 'power', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'on'], 1], ['get', 'color'], '#64748b'], 'line-width': 1.6, 'line-dasharray': [6, 2] } })
     map.addLayer({ id: 'tw-waste-route', type: 'line', source: 'wasteRoutes', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#a3e635', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [1, 1.5] } })
-    map.addLayer({ id: 'tw-vehicles', type: 'circle', source: 'vehicles', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 1.6, 17, 4], 'circle-color': ['case', ['<', ['get', 'k'], 2], '#fde68a', '#e2e8f0'], 'circle-opacity': 0.95, 'circle-blur': 0.2 } })
+    map.addLayer({ id: 'tw-signal-junction', type: 'circle', source: 'signals', paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 3, 16, 6, 18, 9],
+      'circle-color': ['case', ['==', ['get', 'dark'], 1], '#111827', '#0f172a'],
+      'circle-stroke-color': ['case', ['==', ['get', 'dark'], 1], '#f59e0b', '#e2e8f0'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 13, 1, 17, 2],
+      'circle-opacity': ['interpolate', ['linear'], ['zoom'], 15.5, 1, 16.5, 0.35] } })
+    map.addLayer({ id: 'tw-signal-heads', type: 'circle', source: 'signalHeads', minzoom: 14.6, paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.6, 2, 17, 4.5, 19, 8],
+      'circle-color': ['match', ['get', 'aspect'], 'G', '#22e36b', 'Y', '#ffb020', 'R', '#ff3131', '#475569'],
+      'circle-stroke-color': '#020617', 'circle-stroke-width': 1.2, 'circle-blur': 0.15 } })
+    map.addLayer({ id: 'tw-vehicles', type: 'circle', source: 'vehicles', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 1.4, 17, 3.6, 19, 6], 'circle-color': ['case', ['<', ['get', 'k'], 2], '#fde68a', '#e2e8f0'], 'circle-opacity': 0.95, 'circle-blur': 0.2 } })
 
     const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'tw-popup', offset: 10 })
     map.on('mousemove', 'tw-roads', (e) => {
@@ -183,6 +213,15 @@ export default function MapView() {
       if (st.pickRoads) st.toggleRoadClosure(id)
       else st.select({ kind: 'road', id })
     })
+    for (const l of ['tw-signal-junction', 'tw-signal-heads']) {
+      map.on('click', l, (e) => { const id = e.features?.[0]?.properties?.id; if (id) useSim.getState().select({ kind: 'asset', id }) })
+      map.on('mousemove', l, (e) => {
+        map.getCanvas().style.cursor = 'pointer'
+        const p = e.features?.[0]?.properties
+        if (p) popup.setLngLat(e.lngLat).setHTML(`<b>${p.id} · traffic signal</b><br/>${p.name ?? ''}${p.dark === 1 ? '<br/>Dark: no power (all-way stop)' : ''}<br/><span class="sim-tag">SIMULATED TIMING</span>`).addTo(map)
+      })
+      map.on('mouseleave', l, () => { map.getCanvas().style.cursor = ''; popup.remove() })
+    }
     map.on('click', 'tw-flood-fill', (e) => { const id = e.features?.[0]?.properties?.id; if (id) useSim.getState().select({ kind: 'flood', id }) })
     map.on('click', 'tw-drain-flow', (e) => { const id = e.features?.[0]?.properties?.id; if (id) useSim.getState().select({ kind: 'asset', id }) })
     for (const l of ['tw-flood-fill', 'tw-drain-flow']) {
@@ -193,7 +232,7 @@ export default function MapView() {
 
   function addMarkers(map: MLMap) {
     for (const a of ASSETS) {
-      if (a.type === 'Stormwater channel') continue
+      if (a.type === 'Stormwater channel' || a.type === 'Traffic signal') continue
       const div = document.createElement('div')
       div.className = `mk dept-${a.dept}`
       div.style.setProperty('--c', DEPT_COLOR[a.dept])
@@ -246,6 +285,7 @@ export default function MapView() {
     const w = viewWorld()
     const set = (id: string, data: GeoJSON.FeatureCollection) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(data)
     set('roads', G.roadsFC(w))
+    set('signals', G.signalsFC(w))
     set('drainage', G.drainageFC(w))
     set('flood', G.floodFC(w))
     set('zones', G.zonesFC(w))
