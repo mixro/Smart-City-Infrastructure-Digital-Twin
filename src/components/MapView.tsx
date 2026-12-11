@@ -10,6 +10,7 @@ import { SEVERITY_ORDER } from '../engine/alerts'
 import { useSim, viewWorld, type LayerId } from '../store/sim'
 import * as G from '../lib/geojson'
 import { updateVehicles } from '../lib/vehicles'
+import { ASPECTS, SIGNAL_ICON_RATIO, signalIcon } from '../lib/signalIcons'
 import { DEPT_COLOR, SEVERITY_COLOR } from '../lib/theme'
 import { useOps } from '../store/ops'
 
@@ -106,14 +107,19 @@ export default function MapView() {
         unsubOps = useOps.subscribe(() => map && syncOps(map))
         applyVisibility(map, useSim.getState().layers)
         refresh(map)
-        let lastData = 0, lastDash = 0, dashStep = 0, lastT = performance.now()
+        let lastData = 0, lastSig = 0, lastDash = 0, dashStep = 0, lastT = performance.now()
         const loop = (now: number) => {
           const st = useSim.getState()
           const dt = Math.min(0.1, (now - lastT) / 1000)
           lastT = now
           updateVehicles(viewWorld(), dt, st.running)
           if (st.layers.vehicles) (map!.getSource('vehicles') as GeoJSONSource)?.setData(G.vehiclesFC())
-          if (st.layers.signals) (map!.getSource('signalHeads') as GeoJSONSource)?.setData(G.signalHeadsFC(viewWorld()))
+          if (st.layers.signals && now - lastSig > 200) {
+            lastSig = now
+            const z = map!.getZoom()
+            if (z >= 16.4) (map!.getSource('signalHeads') as GeoJSONSource)?.setData(G.signalHeadsFC(viewWorld()))
+            else (map!.getSource('signals') as GeoJSONSource)?.setData(G.signalsFC(viewWorld()))
+          }
           const vw = viewWorld()
           for (const [id, mk] of movers.current) { const v = vw.waste.vehicles[id]; if (v) mk.setLngLat(toLngLat(v.pos)) }
           if (now - lastData > 250) { lastData = now; refresh(map!) }
@@ -202,16 +208,18 @@ export default function MapView() {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 1, 17, 2.6],
       'circle-color': ['case', ['==', ['get', 'on'], 1], '#ffd27a', '#334155'],
       'circle-blur': ['case', ['==', ['get', 'on'], 1], 0.6, 0] } })
-    map.addLayer({ id: 'tw-signal-junction', type: 'circle', source: 'signals', paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 3, 16, 6, 18, 9],
-      'circle-color': ['case', ['==', ['get', 'dark'], 1], '#111827', '#0f172a'],
-      'circle-stroke-color': ['case', ['==', ['get', 'dark'], 1], '#f59e0b', '#e2e8f0'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 13, 1, 17, 2],
-      'circle-opacity': ['interpolate', ['linear'], ['zoom'], 15.5, 1, 16.5, 0.35] } })
-    map.addLayer({ id: 'tw-signal-heads', type: 'circle', source: 'signalHeads', minzoom: 14.6, paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.6, 2, 17, 4.5, 19, 8],
-      'circle-color': ['match', ['get', 'aspect'], 'G', '#22e36b', 'Y', '#ffb020', 'R', '#ff3131', '#475569'],
-      'circle-stroke-color': '#020617', 'circle-stroke-width': 1.2, 'circle-blur': 0.15 } })
     map.addLayer({ id: 'tw-vehicles', type: 'circle', source: 'vehicles', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 1.4, 17, 3.6, 19, 6], 'circle-color': ['case', ['<', ['get', 'k'], 2], '#fde68a', '#e2e8f0'], 'circle-opacity': 0.95, 'circle-blur': 0.2 } })
+
+    // traffic-signal icons above the traffic: one per junction when zoomed out, one per approach close in
+    for (const a of ASPECTS) {
+      map.addImage(`tw-sig-${a}`, signalIcon(a), { pixelRatio: SIGNAL_ICON_RATIO })
+      map.addImage(`tw-sig-sm-${a}`, signalIcon(a, 11, 25), { pixelRatio: SIGNAL_ICON_RATIO })
+    }
+    const sigLayout = (img: string, size: maplibregl.ExpressionSpecification): maplibregl.SymbolLayerSpecification['layout'] => ({
+      'icon-image': ['concat', img, ['get', 'aspect']], 'icon-size': size, 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+    })
+    map.addLayer({ id: 'tw-signal-junction', type: 'symbol', source: 'signals', maxzoom: 16.4, layout: sigLayout('tw-sig-', ['interpolate', ['linear'], ['zoom'], 12.5, 0.5, 14.5, 0.75, 16, 1]) })
+    map.addLayer({ id: 'tw-signal-heads', type: 'symbol', source: 'signalHeads', minzoom: 16.4, layout: sigLayout('tw-sig-sm-', ['interpolate', ['linear'], ['zoom'], 16.4, 0.85, 18, 1.15, 19, 1.4]) })
 
     const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'tw-popup', offset: 10 })
     map.on('mousemove', 'tw-roads', (e) => {
@@ -299,7 +307,6 @@ export default function MapView() {
     const w = viewWorld()
     const set = (id: string, data: GeoJSON.FeatureCollection) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(data)
     set('roads', G.roadsFC(w))
-    set('signals', G.signalsFC(w))
     if (useSim.getState().layers.lights) set('streetlights', G.streetlightsFC(w))
     set('drainage', G.drainageFC(w))
     set('flood', G.floodFC(w))

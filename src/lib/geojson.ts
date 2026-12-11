@@ -100,11 +100,11 @@ export function wasteRoutesFC(w: World): FeatureCollection {
   return { type: 'FeatureCollection', features: feats }
 }
 
-/** Signal controllers (junction markers). */
+/** Signal controllers (junction markers), showing the main-road aspect. */
 export function signalsFC(w: World): FeatureCollection {
   return {
     type: 'FeatureCollection',
-    features: SIGNALS.map((g) => ({ type: 'Feature', properties: { id: g.id, name: g.name, dark: w.signals[g.id]?.dark ? 1 : 0 }, geometry: { type: 'Point', coordinates: toLngLat(g.pos) } })),
+    features: SIGNALS.map((g) => ({ type: 'Feature', properties: { id: g.id, name: g.name, dark: w.signals[g.id]?.dark ? 1 : 0, aspect: aspectAt(g, 0, signalClock.t, w.signals[g.id]?.dark) }, geometry: { type: 'Point', coordinates: toLngLat(g.pos) } })),
   }
 }
 
