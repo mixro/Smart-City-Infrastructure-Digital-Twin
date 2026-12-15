@@ -1,9 +1,9 @@
-import { LayoutDashboard, Zap, Droplets, Waves, Car, Leaf, FlaskConical, BellRing, Database, ClipboardList, FileText, Trash2, Building2 } from 'lucide-react'
+import { LayoutDashboard, Zap, Droplets, Waves, Car, Leaf, FlaskConical, BellRing, Database, ClipboardList, FileText, Trash2, Building2, X } from 'lucide-react'
 import { useOps, openIncidents } from '../store/ops'
 import { useSim, useWorld, type Page } from '../store/sim'
 import { activeAlerts } from '../engine/model'
 
-const ITEMS: { id: Page; label: string; icon: typeof Zap }[] = [
+export const NAV_ITEMS: { id: Page; label: string; icon: typeof Zap }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'electrical', label: 'Electrical', icon: Zap },
   { id: 'water', label: 'Water', icon: Droplets },
@@ -19,22 +19,37 @@ const ITEMS: { id: Page; label: string; icon: typeof Zap }[] = [
   { id: 'sources', label: 'Sources', icon: Database },
 ]
 
+/** Unacknowledged alarm and open incident counts, shown as badges in both navs. */
+export function useNavBadges() {
+  const w = useWorld()
+  const alarms = activeAlerts(w).filter((a) => a.severity !== 'info' && !a.acknowledged).length
+  const incidents = useOps((s) => openIncidents(s).filter((i) => i.status === 'Open' || i.status === 'Reopened').length)
+  return { alarms, incidents }
+}
+
 export default function SideNav() {
   const page = useSim((s) => s.page)
   const setPage = useSim((s) => s.setPage)
-  const w = useWorld()
-  const nAlarms = activeAlerts(w).filter((a) => a.severity !== 'info' && !a.acknowledged).length
-  const nInc = useOps((s) => openIncidents(s).filter((i) => i.status === 'Open' || i.status === 'Reopened').length)
+  const navOpen = useSim((s) => s.navOpen)
+  const setNavOpen = useSim((s) => s.setNavOpen)
+  const { alarms: nAlarms, incidents: nInc } = useNavBadges()
   return (
-    <nav className="sidenav" aria-label="Main navigation">
-      {ITEMS.map(({ id, label, icon: Icon }) => (
-        <button key={id} className={`nav-i ${page === id ? 'on' : ''}`} onClick={() => setPage(id)} aria-current={page === id ? 'page' : undefined}>
-          <Icon size={18} strokeWidth={1.7} />
-          <span>{label}</span>
-          {id === 'alarms' && nAlarms > 0 && <b className="nav-badge">{nAlarms}</b>}
-          {id === 'incidents' && nInc > 0 && <b className="nav-badge amber">{nInc}</b>}
-        </button>
-      ))}
-    </nav>
+    <>
+      <nav id="side-menu" className={`sidenav ${navOpen ? 'open' : ''}`} aria-label="Main navigation">
+        <div className="drawer-h">
+          <span>All pages</span>
+          <button className="icon-btn" onClick={() => setNavOpen(false)} aria-label="Close menu"><X size={16} /></button>
+        </div>
+        {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
+          <button key={id} className={`nav-i ${page === id ? 'on' : ''}`} onClick={() => setPage(id)} aria-current={page === id ? 'page' : undefined}>
+            <Icon size={18} strokeWidth={1.7} />
+            <span>{label}</span>
+            {id === 'alarms' && nAlarms > 0 && <b className="nav-badge">{nAlarms}</b>}
+            {id === 'incidents' && nInc > 0 && <b className="nav-badge amber">{nInc}</b>}
+          </button>
+        ))}
+      </nav>
+      {navOpen && <div className="drawer-bg" onClick={() => setNavOpen(false)} aria-hidden />}
+    </>
   )
 }

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Layers, ChevronDown } from 'lucide-react'
 import { useSim, type LayerId } from '../store/sim'
 import { CONGESTION_COLOR } from '../lib/theme'
+import { useTheme } from '../store/theme'
 
 const ROWS: { id: LayerId; label: string; swatch: string }[] = [
   { id: 'roads', label: 'Streets · modelled congestion', swatch: 'linear-gradient(90deg,#22c55e,#eab308,#ef4444)' },
@@ -21,10 +22,15 @@ const ROWS: { id: LayerId; label: string; swatch: string }[] = [
   { id: 'basemap', label: 'Basemap (OpenStreetMap)', swatch: '#334155' },
 ]
 
+/** Swatches that match the map's light-theme ink instead of the dark one. */
+const LIGHT_SWATCH: Partial<Record<LayerId, string>> = { vehicles: '#334155', corridor: '#0f172a', assets: '#64748b', basemap: '#cbd5e1' }
+
 export default function LayerPanel() {
+  const light = useTheme((s) => s.theme) === 'light'
   const layers = useSim((s) => s.layers)
   const toggle = useSim((s) => s.toggleLayer)
-  const [open, setOpen] = useState(true)
+  // Start collapsed on phones so the map stays visible
+  const [open, setOpen] = useState(() => typeof window === 'undefined' || !window.matchMedia('(max-width: 820px)').matches)
   return (
     <div className={`layer-panel ${open ? 'open' : ''}`}>
       <button className="lp-h" onClick={() => setOpen(!open)} aria-expanded={open}><Layers size={14} /> Layers <ChevronDown size={14} className="chev" /></button>
@@ -33,7 +39,7 @@ export default function LayerPanel() {
           {ROWS.map((r) => (
             <label key={r.id} className="lp-row">
               <input type="checkbox" checked={layers[r.id]} onChange={() => toggle(r.id)} />
-              <i style={{ background: r.swatch }} />
+              <i style={{ background: (light && LIGHT_SWATCH[r.id]) || r.swatch }} />
               {r.label}
             </label>
           ))}
