@@ -519,6 +519,10 @@ textarea { width: 100%; resize: vertical; }
 
   /* bottom tab bar */
   .bottomnav { grid-area: bnav; display: flex; align-items: stretch; position: relative; z-index: 45; padding: 4px 4px env(safe-area-inset-bottom); background: var(--bar-bg); border-top: 1px solid var(--line-2); box-shadow: 0 -6px 18px var(--shadow); }
+  .bn-scroll { flex: 1; min-width: 0; display: flex; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior-x: contain; scroll-snap-type: x proximity; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); }
+  .bn-scroll::-webkit-scrollbar { display: none; }
+  .bn-scroll .bn-i { flex: 0 0 auto; width: 68px; scroll-snap-align: start; }
+  .bottomnav .bn-more { flex: 0 0 64px; }
   .bn-i { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 10.5px; font-weight: 500; transition: color 0.15s; }
   .bn-i > span:last-child { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bn-ico { position: relative; display: grid; place-items: center; width: 46px; height: 28px; border-radius: 14px; transition: background 0.2s, box-shadow 0.2s; }
@@ -542,6 +546,7 @@ textarea { width: 100%; resize: vertical; }
   .bt-long { display: none; }
   .bn-i { font-size: 9.5px; }
   .bn-ico { width: 40px; }
+  .bn-scroll .bn-i { width: 62px; }
 }
 
 /* ---------- light theme: tweaks variables cannot carry ---------- */
