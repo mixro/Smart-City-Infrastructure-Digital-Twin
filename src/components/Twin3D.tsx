@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, Line } from '@react-three/drei'
 import * as THREE from 'three'
+import { X } from 'lucide-react'
 import { HV_LINE, MINOR_DRAINS, PONDS, PS01_POS, PS02_POS, RIVERS, STREETLIGHTS, SUBSTATION_POLY, SUBSTATION_POS, ASSETS, FACILITIES, WASTE_VEHICLES, COLLECTION_POINTS, TRANSFER_STATION, FEEDERS, FLOOD_CELLS, HW_RANK, REACHES, RESERVOIR, ROADS, ROAD_BY_ID, SIGNALS, TRANSFORMERS, WATER_MAINS, nodePos, type RoadSeg } from '../engine/city'
 import { dist, pointAlong, type XY } from '../engine/geo'
 import { aspectAt } from '../engine/signals'
@@ -762,6 +763,8 @@ function Pins() {
 const pinHeight = (id: string) => (id === 'R-01' ? 78 : id.startsWith('WZ') ? 30 : id.startsWith('BLD') ? 52 : id.startsWith('CP') ? 22 : 38)
 
 export default function Twin3D() {
+  // Dismissed only for this page load: a refresh shows the note again.
+  const [noteOpen, setNoteOpen] = useState(true)
   return (
     <div className="twin3d">
       <Canvas camera={{ position: [1350, 1150, 1500], fov: 38, near: 5, far: 14000 }} dpr={[1, 2]} gl={{ antialias: true }}
@@ -789,10 +792,11 @@ export default function Twin3D() {
         <OrbitControls makeDefault enableDamping dampingFactor={0.08} maxPolarAngle={1.38} minDistance={40} maxDistance={5200} target={[0, 0, 0]} />
       </Canvas>
       <div className="pin-label pin-float" ref={(el) => { label.el = el }} style={{ display: 'none' }} />
-      <div className="twin-note">
+      {noteOpen && <div className="twin-note">
+        <button className="twin-note-x" onClick={() => setNoteOpen(false)} aria-label="Close 3D twin info" title="Close"><X size={14} /></button>
         <b>3D twin</b>
         <span>Streets, buildings, streams, river, substation and HV towers from OpenStreetMap. Cable and pipe routes are modelled along streets. Water levels exaggerated ×{WATER_EXAG} vertically. Drag to orbit, right-drag to pan, scroll to zoom.</span>
-      </div>
+      </div>}
     </div>
   )
 }
