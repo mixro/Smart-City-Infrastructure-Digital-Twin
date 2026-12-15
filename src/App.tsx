@@ -19,6 +19,7 @@ export default function App() {
   const pickRoads = useSim((s) => s.pickRoads)
   const setPickRoads = useSim((s) => s.setPickRoads)
   const playbackT = useSim((s) => s.playbackT)
+  const navWide = useSim((s) => s.navWide)
   const exitPlayback = useSim((s) => s.exitPlayback)
   useEffect(() => {
     startLoop()
@@ -32,7 +33,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   return (
-    <div className="app">
+    <div className={`app ${navWide ? 'nav-wide' : ''}`}>
       <TopBar />
       <SideNav />
       <main className="workspace">

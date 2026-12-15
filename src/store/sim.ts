@@ -56,6 +56,9 @@ interface SimState {
   /** Mobile only: the side menu is shown as a slide-in drawer. */
   navOpen: boolean
   setNavOpen: (o: boolean) => void
+  /** Desktop only: the side menu is widened to show page names next to the icons. */
+  navWide: boolean
+  setNavWide: (w: boolean) => void
   pickRoads: boolean
   /** Playback: null = live; otherwise the sim time being viewed. */
   playbackT: number | null
@@ -90,6 +93,11 @@ interface SimState {
 
 const initial = freshWorld()
 
+const NAV_WIDE_KEY = 'sc-nav-wide'
+function initialNavWide(): boolean {
+  try { return typeof window !== 'undefined' && window.localStorage.getItem(NAV_WIDE_KEY) === '1' } catch { return false }
+}
+
 export const useSim = create<SimState>((set, get) => ({
   world: initial.world,
   history: initial.history,
@@ -105,6 +113,11 @@ export const useSim = create<SimState>((set, get) => ({
   reportOpen: false,
   navOpen: false,
   setNavOpen: (navOpen) => set({ navOpen }),
+  navWide: initialNavWide(),
+  setNavWide: (navWide) => {
+    try { window.localStorage.setItem(NAV_WIDE_KEY, navWide ? '1' : '0') } catch { /* storage blocked */ }
+    set({ navWide })
+  },
   pickRoads: false,
   playbackT: null,
   playbackPlaying: false,

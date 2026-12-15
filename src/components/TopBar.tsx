@@ -1,17 +1,30 @@
-import { Pause, Play, RotateCcw, Map as MapIcon, Box, CloudRain, Sun, Moon } from 'lucide-react'
+import { Pause, Play, RotateCcw, Map as MapIcon, Box, CloudRain, Sun, Moon, Menu } from 'lucide-react'
 import { SPEEDS, useSim, useWorld } from '../store/sim'
 import { fmtClock, fmtDate } from '../lib/format'
 import { scenarioIntensity } from '../engine/model'
 import { useTheme } from '../store/theme'
+
+/** Same breakpoint as the stylesheet: below it the side menu is a slide-in drawer. */
+const MOBILE_QUERY = '(max-width: 820px)'
 
 export default function TopBar() {
   const w = useWorld()
   const { running, speed, view, setRunning, setSpeed, setView, reset, setPage, playbackT } = useSim()
   const theme = useTheme((s) => s.theme)
   const toggleTheme = useTheme((s) => s.toggleTheme)
+  const navOpen = useSim((s) => s.navOpen)
+  const navWide = useSim((s) => s.navWide)
+  const setNavOpen = useSim((s) => s.setNavOpen)
+  const setNavWide = useSim((s) => s.setNavWide)
+  const isMobile = () => window.matchMedia(MOBILE_QUERY).matches
+  const toggleMenu = () => (isMobile() ? setNavOpen(!navOpen) : setNavWide(!navWide))
   const rainOn = w.inputs.rain.active && scenarioIntensity(w.inputs.rain, w.t) > 0
   return (
     <header className="topbar">
+      <button className={`icon-btn menu-btn ${navOpen || navWide ? 'on' : ''}`} onClick={toggleMenu}
+        aria-label="Toggle side menu" title="Menu" aria-controls="side-menu" aria-expanded={navOpen || navWide}>
+        <Menu size={17} />
+      </button>
       <div className="brand">
         <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden><rect width="32" height="32" rx="7" fill="#0f1b2d" /><path d="M7 24V14l5-3v13M14 24V8l6 3v13M22 24v-9l4 2v7" stroke="#38bdf8" strokeWidth="2" fill="none" strokeLinejoin="round" /></svg>
         <div>

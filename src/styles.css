@@ -127,6 +127,20 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .view-seg button { font-family: inherit; font-size: 12px; }
 .seg.sm button { font-family: inherit; }
 
+/* ---------- top bar menu button: widens the side menu on desktop, opens the drawer on mobile ---------- */
+.topbar .menu-btn { flex: none; margin-right: -4px; }
+.menu-btn.on { background: var(--sel-bg); border-color: var(--sel-line); color: var(--accent); }
+@media (min-width: 821px) {
+  .app.nav-wide { grid-template-columns: 200px 1fr 400px; }
+  .app.nav-wide .sidenav { padding: 8px 8px; }
+  .app.nav-wide .nav-i { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 9px 12px; font-size: 13px; flex: none; }
+  .app.nav-wide .nav-i.on::before { left: -8px; top: 8px; bottom: 8px; }
+  .app.nav-wide .nav-badge { position: static; margin-left: auto; }
+}
+@media (min-width: 821px) and (max-width: 1100px) {
+  .app.nav-wide { grid-template-columns: 180px 1fr 340px; }
+}
+
 /* ---------- side nav ---------- */
 .sidenav { grid-area: nav; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 8px 6px; gap: 2px; overflow-y: auto; overflow-x: hidden; }
 .nav-i { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px 7px; border: 0; background: none; border-radius: 8px; color: var(--muted); font-size: 10.5px; transition: background 0.15s, color 0.15s; }
