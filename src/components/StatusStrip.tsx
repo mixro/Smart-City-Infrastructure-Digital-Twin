@@ -15,7 +15,7 @@ export default function StatusStrip() {
       <span className={`st-dot ${running ? 'ok' : 'paused'}`} /> Engine {running ? `running ${speed}×` : 'paused'}
       <span className="sep" />{MODEL_VERSION} · seed {w.seed0}
       <span className="sep" />Data mode: <b className="mode mode-simulated">SIMULATED</b>
-      <span className="sep" />Freshness: {stale ? <b style={{ color: '#fbbf24' }}>{stale} sensor stale</b> : 'all sensors current'}
+      <span className="sep" />Freshness: {stale ? <b style={{ color: 'var(--amber)' }}>{stale} sensor stale</b> : 'all sensors current'}
       <span className="sep" />Basemap: {basemap === 'ok' ? '© OpenStreetMap contributors' : basemap === 'loading' ? 'loading…' : 'offline (bundled OpenStreetMap layers only)'}
       <span className="spacer" />
       {(['critical', 'high', 'medium', 'low'] as const).map((s) => (

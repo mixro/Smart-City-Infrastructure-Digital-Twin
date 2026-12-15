@@ -3,6 +3,7 @@ import * as echarts from 'echarts/core'
 import { LineChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, MarkAreaComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { useTheme, type Theme } from '../store/theme'
 
 echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, MarkAreaComponent, CanvasRenderer])
 
@@ -18,8 +19,33 @@ export default function EChart({ option, height = 180 }: { option: EOption; heig
     ro.observe(el.current)
     return () => { ro.disconnect(); chart.current?.dispose(); chart.current = null }
   }, [])
-  useEffect(() => { chart.current?.setOption(option, { notMerge: false, lazyUpdate: true }) }, [option])
+  const theme = useTheme((s) => s.theme)
+  useEffect(() => { chart.current?.setOption(themed(option, theme), { notMerge: false, lazyUpdate: true }) }, [option, theme])
   return <div ref={el} style={{ height, width: '100%' }} />
+}
+
+/** Dark ops-style chrome colours and their light-theme counterparts. */
+const LIGHT: Record<string, string> = {
+  '#334155': '#cbd5e1', // axis line
+  '#94a3b8': '#475569', // axis labels, legend
+  '#1e293b': '#e2e8f0', // split lines
+  '#64748b': '#64748b',
+  '#0f172aee': '#ffffffee', // tooltip
+  '#e2e8f0': '#0f172a',
+  '#f87171': '#dc2626',
+}
+
+/** Swaps the chart chrome colours for the light theme. Data series keep their colours. */
+export function themed<T>(v: T, theme: Theme): T {
+  if (theme === 'dark') return v
+  if (typeof v === 'string') return (LIGHT[v] ?? v) as T
+  if (Array.isArray(v)) return v.map((x) => themed(x, theme)) as T
+  if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+    const out: Record<string, unknown> = {}
+    for (const [k, x] of Object.entries(v)) out[k] = k === 'data' || k === 'name' ? x : themed(x, theme)
+    return out as T
+  }
+  return v
 }
 
 const AXIS = { axisLine: { lineStyle: { color: '#334155' } }, axisLabel: { color: '#94a3b8', fontSize: 10 }, splitLine: { lineStyle: { color: '#1e293b' } } }

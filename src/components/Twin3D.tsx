@@ -15,6 +15,7 @@ import { hashRandom } from '../engine/rng'
 import { localHour } from '../engine/model'
 import { useSim, viewWorld } from '../store/sim'
 import { useOps } from '../store/ops'
+import { useTheme } from '../store/theme'
 import { SEVERITY_COLOR } from '../lib/theme'
 import { signalClock, updateVehicles, vehicles } from '../lib/vehicles'
 import { CONGESTION_COLOR, DEPT_COLOR, fillColor } from '../lib/theme'
@@ -34,6 +35,7 @@ const SUB_GEOM = flatPoly(SUBSTATION_POLY, 0.4)
 
 /** Mapped river, ponds and minor drains (OpenStreetMap), shown as context. */
 function MappedWater() {
+  const light = useTheme((s) => s.theme) === 'light'
   const ponds = useMemo(() => PONDS.map((p) => flatPoly(p.poly, 0.2)), [])
   const drains = useMemo(() => {
     const v: number[] = []
@@ -44,7 +46,7 @@ function MappedWater() {
   }, [])
   return (
     <group>
-      {ponds.map((g, i) => <mesh key={i} geometry={g}><meshStandardMaterial color="#0e4a6e" roughness={0.2} metalness={0.3} side={THREE.DoubleSide} /></mesh>)}
+      {ponds.map((g, i) => <mesh key={i} geometry={g}><meshStandardMaterial color={light ? '#5fa8d3' : '#0e4a6e'} roughness={0.2} metalness={0.3} side={THREE.DoubleSide} /></mesh>)}
       {RIVERS.map((r, i) => <Line key={i} points={r.pts.map((p) => V3(p, 0.6))} color="#1d6fa5" lineWidth={6} />)}
       <lineSegments geometry={drains}><lineBasicMaterial color="#2b7a8c" transparent opacity={0.7} /></lineSegments>
     </group>
@@ -61,7 +63,8 @@ function Lighting() {
     const h = localHour(w.t)
     const day = Math.max(0, Math.sin(((h - 6) / 12) * Math.PI)) // 0 at night
     const rainDim = 1 - Math.min(0.5, w.rain.intensity / 140)
-    if (amb.current) amb.current.intensity = (0.18 + 0.4 * day) * rainDim
+    const light = useTheme.getState().theme === 'light'
+    if (amb.current) amb.current.intensity = (0.18 + 0.4 * day) * rainDim + (light ? 0.35 : 0)
     if (hemi.current) hemi.current.intensity = (0.15 + 0.35 * day) * rainDim
     if (sun.current) {
       const a = ((h - 6) / 12) * Math.PI
@@ -69,7 +72,10 @@ function Lighting() {
       sun.current.intensity = 1.6 * day * rainDim
     }
     const bg = scene.background as THREE.Color
-    bg.setRGB(0.02 + 0.03 * day * rainDim, 0.035 + 0.05 * day * rainDim, 0.07 + 0.08 * day * rainDim)
+    const d = day * rainDim
+    // light theme: pale sky by day that dims to slate at night; dark theme: deep navy
+    if (light) bg.setRGB(0.32 + 0.5 * d, 0.37 + 0.5 * d, 0.45 + 0.47 * d)
+    else bg.setRGB(0.02 + 0.03 * d, 0.035 + 0.05 * d, 0.07 + 0.08 * d)
     if (scene.fog) (scene.fog as THREE.Fog).color.copy(bg)
   })
   return (
@@ -83,13 +89,14 @@ function Lighting() {
 
 // ---------------------------------------------------------------- ground & roads
 function Ground() {
+  const light = useTheme((s) => s.theme) === 'light'
   return (
     <group>
       <mesh rotation-x={-Math.PI / 2} position={[0, -0.5, 0]} receiveShadow>
         <planeGeometry args={[3400, 2900]} />
-        <meshStandardMaterial color="#0d1625" roughness={1} />
+        <meshStandardMaterial color={light ? '#b4bfcc' : '#0d1625'} roughness={1} />
       </mesh>
-      <gridHelper args={[3400, 34, '#16233a', '#111b2d']} position={[0, -0.3, 0]} />
+      <gridHelper key={light ? 'l' : 'd'} args={[3400, 34, light ? '#9aa8b8' : '#16233a', light ? '#a8b4c2' : '#111b2d']} position={[0, -0.3, 0]} />
     </group>
   )
 }
@@ -470,6 +477,7 @@ function Streetlights() {
 
 // ---------------------------------------------------------------- drainage & floods
 function Drainage() {
+  const light = useTheme((s) => s.theme) === 'light'
   const water = useRef<Record<string, THREE.Mesh[]>>({})
   const tmp = useMemo(() => new THREE.Color(), [])
   useFrame(() => {
@@ -496,7 +504,7 @@ function Drainage() {
         const W = r.id === 'D2' ? 16 : 24
         return (
           <group key={`${r.id}-${i}`} position={V3(mid)} rotation-y={ang} onClick={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); useSim.getState().select({ kind: 'asset', id: r.id }) }}>
-            <mesh position={[0, -3, 0]}><boxGeometry args={[L + W * 0.6, 6.4, W + 8]} /><meshStandardMaterial color="#132027" roughness={1} /></mesh>
+            <mesh position={[0, -3, 0]}><boxGeometry args={[L + W * 0.6, 6.4, W + 8]} /><meshStandardMaterial color={light ? '#8a9aa6' : '#132027'} roughness={1} /></mesh>
             <mesh ref={(m) => { if (m) { (water.current[r.id] ||= []); if (!water.current[r.id].includes(m)) water.current[r.id].push(m) } }}>
               <boxGeometry args={[L + W * 0.5, 1, W]} />
               <meshStandardMaterial color="#2dd4bf" transparent opacity={0.85} roughness={0.2} metalness={0.3} />

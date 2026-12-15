@@ -61,10 +61,10 @@ export default function Timeline() {
       </div>
       <div className="tl-track" ref={trackRef} onClick={onScrub} style={{ cursor: 'crosshair' }}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="tl-svg" role="img" aria-label="Rainfall and event timeline">
-          {hours.map((t) => <line key={t} x1={x(t)} x2={x(t)} y1={0} y2={H} stroke="#1e293b" />)}
+          {hours.map((t) => <line key={t} x1={x(t)} x2={x(t)} y1={0} y2={H} style={{ stroke: 'var(--track)' }} />)}
           {area && <polygon points={area} fill="#38bdf833" stroke="#38bdf8" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
-          {range && <rect x={0} y={0} width={Math.max(0, x(range[0]))} height={H} fill="#00000066" />}
-          {playbackT != null && <line x1={x(playbackT)} x2={x(playbackT)} y1={0} y2={H} stroke="#fbbf24" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
+          {range && <rect x={0} y={0} width={Math.max(0, x(range[0]))} height={H} style={{ fill: 'var(--tl-past)' }} />}
+          {playbackT != null && <line x1={x(playbackT)} x2={x(playbackT)} y1={0} y2={H} style={{ stroke: 'var(--amber)' }} strokeWidth={2} vectorEffect="non-scaling-stroke" />}
           {events.map((e) => (
             <rect key={e.id} x={x(e.t) - 1.5} y={6} width={3} height={H - 12} rx={1} fill={SEVERITY_COLOR[e.severity]} opacity={hover === e.id ? 1 : 0.8}
               onMouseEnter={() => setHover(e.id)} onMouseLeave={() => setHover(null)} onClick={() => e.assetId && select({ kind: e.assetId.startsWith('FC-') ? 'flood' : /^[HV]\d/.test(e.assetId) ? 'road' : 'asset', id: e.assetId })} style={{ cursor: 'pointer' }} />

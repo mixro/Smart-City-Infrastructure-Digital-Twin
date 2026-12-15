@@ -1,11 +1,14 @@
-import { Pause, Play, RotateCcw, Map as MapIcon, Box, CloudRain } from 'lucide-react'
+import { Pause, Play, RotateCcw, Map as MapIcon, Box, CloudRain, Sun, Moon } from 'lucide-react'
 import { SPEEDS, useSim, useWorld } from '../store/sim'
 import { fmtClock, fmtDate } from '../lib/format'
 import { scenarioIntensity } from '../engine/model'
+import { useTheme } from '../store/theme'
 
 export default function TopBar() {
   const w = useWorld()
   const { running, speed, view, setRunning, setSpeed, setView, reset, setPage, playbackT } = useSim()
+  const theme = useTheme((s) => s.theme)
+  const toggleTheme = useTheme((s) => s.toggleTheme)
   const rainOn = w.inputs.rain.active && scenarioIntensity(w.inputs.rain, w.t) > 0
   return (
     <header className="topbar">
@@ -50,6 +53,11 @@ export default function TopBar() {
         <button className={view === 'map' ? 'on' : ''} onClick={() => setView('map')}><MapIcon size={14} /> Map</button>
         <button className={view === '3d' ? 'on' : ''} onClick={() => setView('3d')}><Box size={14} /> 3D twin</button>
       </div>
+
+      <button className="icon-btn theme-btn" onClick={toggleTheme}
+        aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
+        {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+      </button>
     </header>
   )
 }
