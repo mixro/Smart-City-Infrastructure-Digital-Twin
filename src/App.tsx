@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect } from 'react'
 import TopBar from './components/TopBar'
 import SideNav from './components/SideNav'
+import BottomNav from './components/BottomNav'
 import ContextPanel from './components/ContextPanel'
 import StatusStrip from './components/StatusStrip'
 import Timeline from './components/Timeline'
@@ -25,7 +26,7 @@ export default function App() {
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return
       const s = useSim.getState()
       if (e.key === ' ') { e.preventDefault(); s.setRunning(!s.running) }
-      if (e.key === 'Escape') { s.select(null); s.setReportOpen(false) }
+      if (e.key === 'Escape') { if (s.navOpen) { s.setNavOpen(false); return } s.select(null); s.setReportOpen(false) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -47,6 +48,7 @@ export default function App() {
       <ContextPanel />
       <Timeline />
       <StatusStrip />
+      <BottomNav />
       {reportOpen && <ReportModal />}
     </div>
   )

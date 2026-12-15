@@ -53,6 +53,9 @@ interface SimState {
   basemap: 'loading' | 'ok' | 'fallback'
   focusParam: string | null
   reportOpen: boolean
+  /** Mobile only: the side menu is shown as a slide-in drawer. */
+  navOpen: boolean
+  setNavOpen: (o: boolean) => void
   pickRoads: boolean
   /** Playback: null = live; otherwise the sim time being viewed. */
   playbackT: number | null
@@ -100,6 +103,8 @@ export const useSim = create<SimState>((set, get) => ({
   basemap: 'loading',
   focusParam: null,
   reportOpen: false,
+  navOpen: false,
+  setNavOpen: (navOpen) => set({ navOpen }),
   pickRoads: false,
   playbackT: null,
   playbackPlaying: false,
@@ -149,7 +154,7 @@ export const useSim = create<SimState>((set, get) => ({
   setRunning: (running) => set({ running }),
   setSpeed: (speed) => set({ speed }),
   setView: (view) => set({ view }),
-  setPage: (page) => set({ page, selection: null }),
+  setPage: (page) => set({ page, selection: null, navOpen: false }),
   select: (selection) => set({ selection, focusParam: null }),
   toggleLayer: (l) => set({ layers: { ...get().layers, [l]: !get().layers[l] } }),
   setBasemap: (basemap) => set({ basemap }),

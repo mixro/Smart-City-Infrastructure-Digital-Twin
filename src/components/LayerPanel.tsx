@@ -24,7 +24,8 @@ const ROWS: { id: LayerId; label: string; swatch: string }[] = [
 export default function LayerPanel() {
   const layers = useSim((s) => s.layers)
   const toggle = useSim((s) => s.toggleLayer)
-  const [open, setOpen] = useState(true)
+  // Start collapsed on phones so the map stays visible
+  const [open, setOpen] = useState(() => typeof window === 'undefined' || !window.matchMedia('(max-width: 820px)').matches)
   return (
     <div className={`layer-panel ${open ? 'open' : ''}`}>
       <button className="lp-h" onClick={() => setOpen(!open)} aria-expanded={open}><Layers size={14} /> Layers <ChevronDown size={14} className="chev" /></button>
