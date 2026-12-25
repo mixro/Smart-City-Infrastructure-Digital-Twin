@@ -1,10 +1,14 @@
-import { LayoutDashboard, Zap, Droplets, Waves, Car, Leaf, FlaskConical, BellRing, Database, ClipboardList, FileText, Trash2, Building2, X } from 'lucide-react'
+import { Fragment } from 'react'
+import { GraduationCap, LayoutDashboard, Zap, Droplets, Waves, Car, Leaf, FlaskConical, BellRing, Database, ClipboardList, FileText, Trash2, Building2, X } from 'lucide-react'
 import { useOps, openIncidents } from '../store/ops'
 import { useSim, useWorld, type Page } from '../store/sim'
 import { activeAlerts } from '../engine/model'
 
-export const NAV_ITEMS: { id: Page; label: string; icon: typeof Zap }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+/** group: heading shown above the first page of each group. */
+export const NAV_ITEMS: { id: Page; label: string; icon: typeof Zap; group?: string }[] = [
+  { id: 'learn', label: 'Learning', icon: GraduationCap, group: 'Learn' },
+  { id: 'simlab', label: 'Sim Lab', icon: FlaskConical },
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'The city' },
   { id: 'electrical', label: 'Electrical', icon: Zap },
   { id: 'water', label: 'Water', icon: Droplets },
   { id: 'drainage', label: 'Drainage', icon: Waves },
@@ -12,8 +16,7 @@ export const NAV_ITEMS: { id: Page; label: string; icon: typeof Zap }[] = [
   { id: 'environment', label: 'Environment', icon: Leaf },
   { id: 'waste', label: 'Waste', icon: Trash2 },
   { id: 'buildings', label: 'Buildings', icon: Building2 },
-  { id: 'simlab', label: 'Sim Lab', icon: FlaskConical },
-  { id: 'alarms', label: 'Alarms', icon: BellRing },
+  { id: 'alarms', label: 'Alarms', icon: BellRing, group: 'Operations' },
   { id: 'incidents', label: 'Incidents', icon: ClipboardList },
   { id: 'reports', label: 'Reports', icon: FileText },
   { id: 'sources', label: 'Sources', icon: Database },
@@ -40,13 +43,16 @@ export default function SideNav() {
           <span>All pages</span>
           <button className="icon-btn" onClick={() => setNavOpen(false)} aria-label="Close menu"><X size={16} /></button>
         </div>
-        {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
-          <button key={id} className={`nav-i ${page === id ? 'on' : ''}`} onClick={() => setPage(id)} aria-current={page === id ? 'page' : undefined}>
+        {NAV_ITEMS.map(({ id, label, icon: Icon, group }) => (
+          <Fragment key={id}>
+          {group && <div className="nav-g">{group}</div>}
+          <button className={`nav-i ${page === id ? 'on' : ''}`} onClick={() => setPage(id)} aria-current={page === id ? 'page' : undefined}>
             <Icon size={18} strokeWidth={1.7} />
             <span>{label}</span>
             {id === 'alarms' && nAlarms > 0 && <b className="nav-badge">{nAlarms}</b>}
             {id === 'incidents' && nInc > 0 && <b className="nav-badge amber">{nInc}</b>}
           </button>
+          </Fragment>
         ))}
       </nav>
       {navOpen && <div className="drawer-bg" onClick={() => setNavOpen(false)} aria-hidden />}

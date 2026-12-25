@@ -15,6 +15,7 @@ A frontend-only digital twin demonstration for a **Dar es Salaam reference zone*
 - **Department dashboards**: electrical, water, drainage, transport, environment, waste, and buildings & facilities trends and asset tables.
 - **Incidents and work orders** with workflow and audit timeline, **time playback** of recorded states, and **PDF reports**.
 - **Simulation Lab**: heavy rainfall cross-department scenario with a live cascade tracker and report export (Markdown, CSV, print), feeder outage, pump failure, road closure with route comparison, and traffic demand controls.
+- **Learning center**: the opening page. Thirteen short lessons in six modules (foundations, drainage, electricity, water, transport, operations) with worked examples, calculators that use the same functions as the engine, live readings from the twin, and a quiz. Progress is kept in the browser. Every lesson has its own link (`#/learn/<lesson>`).
 - **Alarms**: threshold rules with hysteresis, acknowledgement, event log.
 
 ## Correlated simulation
@@ -60,7 +61,8 @@ src/
   engine/        simulation engine, engineering calcs, alert rules, telemetry provenance (+ tests)
   store/         zustand store and the shared simulation loop
   lib/           GeoJSON builders, vehicle animation, scenario tracker, formatting, colours
-  components/    UI: map, 3D twin, panels, dashboards, sim lab, timeline
+  learn/         course content, lesson calculators (+ tests)
+  components/    UI: learning center, map, 3D twin, panels, dashboards, sim lab, timeline
 ```
 
 ## Map data
@@ -94,6 +96,7 @@ Data © OpenStreetMap contributors (ODbL), distributed by the Overture Maps Foun
 | 4 | Incidents and work orders: auto-created from critical alarms or reported from any asset, full status workflow with audit timeline, team assignment, work orders with priority/due time/findings/completion notes, separate authorised condition review, markers on the map and beacons in 3D | Done |
 | 5 | PDF report export (jsPDF, generated in the browser): city infrastructure overview, heavy rainfall scenario and data-quality reports, each with period, scope, sources, data modes, methods, charts and SIMULATED marking on every page | Done |
 | 6 | Waste module (bins filling over the day, demand-driven collection rounds on the road graph that slow or divert with congestion, closures and flooding, transfer station tonnage) and buildings & public facilities (hospital, school, market, office, terminal with power and water dependencies, backup generators, alarms), with map, 3D and dashboard views | Done |
+| 7 | Learning center: course outline, lessons with calculators and quizzes, saved progress, links to every page, side menu grouped into Learn, The city, Operations | Done |
 
 ## Limitations
 

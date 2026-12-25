@@ -9,7 +9,11 @@ import { useOps } from './ops'
 import { SNAPSHOT_EVERY_S, clearSnapshots, recordSnapshot, snapshotAt, snapshotRange, truncateSnapshots } from '../lib/snapshots'
 
 export type View = 'map' | '3d'
-export type Page = 'overview' | 'electrical' | 'water' | 'drainage' | 'transport' | 'environment' | 'waste' | 'buildings' | 'simlab' | 'alarms' | 'incidents' | 'reports' | 'sources'
+export const PAGES = ['learn', 'overview', 'electrical', 'water', 'drainage', 'transport', 'environment', 'waste', 'buildings', 'simlab', 'alarms', 'incidents', 'reports', 'sources'] as const
+export type Page = (typeof PAGES)[number]
+/** Pages that use the whole workspace instead of sitting beside the map. */
+export const FULL_PAGES: readonly Page[] = ['learn']
+export const isFullPage = (p: Page) => FULL_PAGES.includes(p)
 export type LayerId = 'context' | 'waste' | 'incidents' | 'basemap' | 'zones' | 'catchments' | 'flood' | 'roads' | 'vehicles' | 'drainage' | 'water' | 'power' | 'assets' | 'corridor' | 'signals' | 'lights'
 
 export const SPEEDS = [1, 10, 60, 300] as const
@@ -48,6 +52,8 @@ interface SimState {
   speed: number
   view: View
   page: Page
+  /** Item open inside a page, such as a lesson id. */
+  sub: string | null
   selection: Selection
   layers: Record<LayerId, boolean>
   basemap: 'loading' | 'ok' | 'fallback'
@@ -75,7 +81,7 @@ interface SimState {
   setRunning: (r: boolean) => void
   setSpeed: (s: number) => void
   setView: (v: View) => void
-  setPage: (p: Page) => void
+  setPage: (p: Page, sub?: string | null) => void
   select: (s: Selection) => void
   toggleLayer: (l: LayerId) => void
   setBasemap: (b: SimState['basemap']) => void
@@ -105,7 +111,8 @@ export const useSim = create<SimState>((set, get) => ({
   running: true,
   speed: 60,
   view: 'map',
-  page: 'overview',
+  page: 'learn',
+  sub: null,
   selection: null,
   layers: { context: true, waste: true, incidents: true, basemap: true, zones: false, catchments: false, flood: true, roads: true, vehicles: true, drainage: true, water: true, power: true, assets: true, corridor: true, signals: true, lights: true },
   basemap: 'loading',
@@ -166,8 +173,9 @@ export const useSim = create<SimState>((set, get) => ({
   setRoute: (from, to) => { get().world.inputs.route = { from, to }; set({ tick: get().tick + 1 }) },
   setRunning: (running) => set({ running }),
   setSpeed: (speed) => set({ speed }),
-  setView: (view) => set({ view }),
-  setPage: (page) => set({ page, selection: null, navOpen: false }),
+  // choosing the map or the 3D twin from a full-width page goes back to the city
+  setView: (view) => set(isFullPage(get().page) ? { view, page: 'overview', sub: null } : { view }),
+  setPage: (page, sub = null) => set({ page, sub, selection: null, navOpen: false }),
   select: (selection) => set({ selection, focusParam: null }),
   toggleLayer: (l) => set({ layers: { ...get().layers, [l]: !get().layers[l] } }),
   setBasemap: (basemap) => set({ basemap }),

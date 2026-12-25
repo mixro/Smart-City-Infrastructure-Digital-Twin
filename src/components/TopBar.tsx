@@ -1,5 +1,5 @@
 import { Pause, Play, RotateCcw, Map as MapIcon, Box, CloudRain, Sun, Moon, Menu } from 'lucide-react'
-import { SPEEDS, useSim, useWorld } from '../store/sim'
+import { SPEEDS, isFullPage, useSim, useWorld } from '../store/sim'
 import { fmtClock, fmtDate } from '../lib/format'
 import { scenarioIntensity } from '../engine/model'
 import { useTheme } from '../store/theme'
@@ -9,7 +9,8 @@ const MOBILE_QUERY = '(max-width: 820px)'
 
 export default function TopBar() {
   const w = useWorld()
-  const { running, speed, view, setRunning, setSpeed, setView, reset, setPage, playbackT } = useSim()
+  const { running, speed, view, setRunning, setSpeed, setView, reset, setPage, playbackT, page } = useSim()
+  const full = isFullPage(page)
   const theme = useTheme((s) => s.theme)
   const toggleTheme = useTheme((s) => s.toggleTheme)
   const navOpen = useSim((s) => s.navOpen)
@@ -63,8 +64,8 @@ export default function TopBar() {
       </div>
 
       <div className="seg view-seg" role="group" aria-label="Workspace view">
-        <button className={view === 'map' ? 'on' : ''} onClick={() => setView('map')}><MapIcon size={14} /> Map</button>
-        <button className={view === '3d' ? 'on' : ''} onClick={() => setView('3d')}><Box size={14} /> 3D twin</button>
+        <button className={view === 'map' && !full ? 'on' : ''} onClick={() => setView('map')}><MapIcon size={14} /> Map</button>
+        <button className={view === '3d' && !full ? 'on' : ''} onClick={() => setView('3d')}><Box size={14} /> 3D twin</button>
       </div>
 
       <button className="icon-btn theme-btn" onClick={toggleTheme}
