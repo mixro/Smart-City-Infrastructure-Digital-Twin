@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { ArrowLeft, MapPin, Play, X } from 'lucide-react'
 import type { SeriesKey } from '../../engine/experiment'
 import { FEEDERS } from '../../engine/city'
@@ -29,6 +30,13 @@ export default function CustomExperiment() {
   const runLive = useSim((s) => s.runLive)
   const { config: c, setConfig, custom, runCustom, removeRun, clearCustom, job } = useLab()
   const locked = !!custom
+  const out = useRef<HTMLDivElement>(null)
+  const go = async () => {
+    const before = useLab.getState().custom
+    await runCustom(label)
+    // in one column the results are below the form
+    if (useLab.getState().custom !== before && window.matchMedia('(max-width: 1100px)').matches) out.current?.scrollIntoView({ behavior: 'smooth' })
+  }
   const label = describe(c)
   const runs = custom?.runs ?? []
   const dup = runs.some((r) => r.label === label)
@@ -83,13 +91,13 @@ export default function CustomExperiment() {
           </fieldset>
           <div className="cx-go">
             {job?.for === 'custom' ? <RunBar what="custom" /> : (
-              <button className="btn primary big" disabled={!!hint || job != null} onClick={() => runCustom(label)}>{runs.length ? 'Run and compare' : 'Run the simulation'} <Play size={16} /></button>
+              <button className="btn primary big" disabled={!!hint || job != null} onClick={go}>{runs.length ? 'Run and compare' : 'Run the simulation'} <Play size={16} /></button>
             )}
             {hint && <p>{hint}</p>}
             <button className="link" onClick={() => runLive(c, 'own experiment')}><MapPin size={14} /> Watch these settings on the map</button>
           </div>
         </div>
-        <div className="cx-out">
+        <div className="cx-out" ref={out}>
           {custom ? (
             <>
               <ul className="cx-runs">

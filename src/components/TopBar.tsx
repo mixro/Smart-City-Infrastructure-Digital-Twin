@@ -3,9 +3,7 @@ import { SPEEDS, isFullPage, useSim, useWorld } from '../store/sim'
 import { fmtClock, fmtDate } from '../lib/format'
 import { scenarioIntensity } from '../engine/model'
 import { useTheme } from '../store/theme'
-
-/** Same breakpoint as the stylesheet: below it the side menu is a slide-in drawer. */
-const MOBILE_QUERY = '(max-width: 820px)'
+import { isMobile } from '../lib/viewport'
 
 export default function TopBar() {
   const w = useWorld()
@@ -17,7 +15,6 @@ export default function TopBar() {
   const navWide = useSim((s) => s.navWide)
   const setNavOpen = useSim((s) => s.setNavOpen)
   const setNavWide = useSim((s) => s.setNavWide)
-  const isMobile = () => window.matchMedia(MOBILE_QUERY).matches
   const toggleMenu = () => (isMobile() ? setNavOpen(!navOpen) : setNavWide(!navWide))
   const rainOn = w.inputs.rain.active && scenarioIntensity(w.inputs.rain, w.t) > 0
   return (

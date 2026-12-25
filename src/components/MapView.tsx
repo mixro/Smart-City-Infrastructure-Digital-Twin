@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { isSmallScreen } from '../lib/viewport'
 import * as maplibregl from 'maplibre-gl'
 import { type GeoJSONSource, type Map as MLMap, type StyleSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -104,7 +105,7 @@ export default function MapView() {
       if (cancelled || !el.current) return
       useSim.getState().setBasemap(ok ? 'ok' : 'fallback')
       const m = new maplibregl.Map({
-        container: el.current, style, center: lastCamera?.center ?? [ORIGIN.lon, ORIGIN.lat], zoom: lastCamera?.zoom ?? 14.3, pitch: lastCamera?.pitch ?? 0, bearing: lastCamera?.bearing ?? 0, // north up, straight down
+        container: el.current, style, center: lastCamera?.center ?? [ORIGIN.lon, ORIGIN.lat], zoom: lastCamera?.zoom ?? (isSmallScreen() ? 13.7 : 14.3), pitch: lastCamera?.pitch ?? 0, bearing: lastCamera?.bearing ?? 0, // north up, straight down
         attributionControl: { compact: true }, maxPitch: 70,
       })
       map = m
@@ -117,6 +118,9 @@ export default function MapView() {
         addLayers(map, ok)
         addMarkers(map)
         ready.current = true
+        // phones: fold the credits into their (i) button, as the map itself does on the first drag
+        const credits = el.current?.querySelector('.maplibregl-ctrl-attrib')
+        if (credits && isSmallScreen()) { credits.classList.remove('maplibregl-compact-show'); credits.removeAttribute('open') }
         syncOps(map)
         unsubOps = useOps.subscribe(() => map && syncOps(map))
         applyVisibility(map, useSim.getState().layers)
