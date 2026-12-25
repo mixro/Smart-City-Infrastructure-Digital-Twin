@@ -10,7 +10,7 @@ import { fmtClock } from '../lib/format'
 
 export default function SimLab() {
   const w = useWorld()
-  const { startRain, stopRain, setFeederTrip, setPumpFault, setTrafficDemand, setReportOpen, setSpeed, speed } = useSim()
+  const { startRain, stopRain, setFeederTrip, setPumpFault, setTrafficDemand, setReportOpen, setSpeed, speed, setPage } = useSim()
   const r = w.inputs.rain
   const [peak, setPeak] = useState(r.peakIntensity)
   const [dur, setDur] = useState(r.durationMin)
@@ -24,7 +24,7 @@ export default function SimLab() {
 
   return (
     <div className="page">
-      <div className="page-h"><h2>Simulation lab</h2><p>Scenario outputs are simulated and kept separate from the base asset register</p></div>
+      <div className="page-h"><h2>Live city controls</h2><p>Change the running city and watch the map respond. To compare results side by side, use the <button className="link" onClick={() => setPage('simulate')}>Simulation center</button></p></div>
 
       <Section title="Heavy rainfall · cross-department impact" right={<CloudRain size={15} color="#60a5fa" />}>
         <div className="form">

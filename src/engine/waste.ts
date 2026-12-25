@@ -2,9 +2,9 @@
  * Waste collection model: bins fill over the day; vehicles drive the road graph between collection points,
  * using current modelled travel times (so congestion and flooding slow or divert them), and unload at TS-01.
  */
-import { COLLECTION_POINTS, ROADS, ROAD_BY_ID, TRANSFER_STATION, WASTE_VEHICLES, nodePos } from './city'
+import { COLLECTION_POINTS, ROADS, ROAD_BY_ID, TRANSFER_STATION, WASTE_VEHICLES, laneOffset, nodePos } from './city'
 import { shortestPath } from './engineering'
-import type { XY } from './geo'
+import { pointAlong, type XY } from './geo'
 
 export interface BinState { fill: number; lastCollected: number | null; overflowMin: number }
 export interface VehicleState {
@@ -135,11 +135,11 @@ export function stepWaste(ws: WasteState, dt: number, h: number, t: number, segT
     // position
     if (v.path.length) {
       const seg = ROAD_BY_ID.get(v.path[0])!
-      const from = seg.a === v.node ? seg.pts[0] : seg.pts[1]
-      const to = seg.a === v.node ? seg.pts[1] : seg.pts[0]
-      const f = v.edgeProgress / seg.length
-      v.pos = [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f]
-      v.heading = Math.atan2(to[1] - from[1], to[0] - from[0])
+      const forward = seg.a === v.node
+      const { p, heading } = pointAlong(seg.pts, forward ? v.edgeProgress : seg.length - v.edgeProgress)
+      v.heading = forward ? heading : heading + Math.PI
+      const off = laneOffset(seg) // keep left
+      v.pos = [p[0] - Math.sin(v.heading) * off, p[1] + Math.cos(v.heading) * off]
     } else v.pos = nodePos(v.node)
   }
 }

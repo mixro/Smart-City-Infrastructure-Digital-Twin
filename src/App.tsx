@@ -8,13 +8,17 @@ import Timeline from './components/Timeline'
 import LayerPanel from './components/LayerPanel'
 import RainOverlay from './components/RainOverlay'
 import ReportModal from './components/ReportModal'
-import { startLoop, useSim } from './store/sim'
+import { isFullPage, startLoop, useSim } from './store/sim'
 
 const MapView = lazy(() => import('./components/MapView'))
 const Twin3D = lazy(() => import('./components/Twin3D'))
+const LearningCenter = lazy(() => import('./components/learn/LearningCenter'))
+const SimulationCenter = lazy(() => import('./components/simulate/SimulationCenter'))
 
 export default function App() {
   const view = useSim((s) => s.view)
+  const page = useSim((s) => s.page)
+  const full = isFullPage(page)
   const reportOpen = useSim((s) => s.reportOpen)
   const pickRoads = useSim((s) => s.pickRoads)
   const setPickRoads = useSim((s) => s.setPickRoads)
@@ -24,18 +28,25 @@ export default function App() {
   useEffect(() => {
     startLoop()
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       const s = useSim.getState()
-      if (e.key === ' ') { e.preventDefault(); s.setRunning(!s.running) }
+      // Space presses the focused button, and scrolls the full-width reading pages
+      if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'A' && !isFullPage(s.page)) { e.preventDefault(); s.setRunning(!s.running) }
       if (e.key === 'Escape') { if (s.navOpen) { s.setNavOpen(false); return } s.select(null); s.setReportOpen(false) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   return (
-    <div className={`app ${navWide ? 'nav-wide' : ''}`}>
+    <div className={`app ${navWide ? 'nav-wide' : ''} ${full ? 'is-full' : ''}`}>
       <TopBar />
       <SideNav />
+      {full ? (
+        <main className="fullpage">
+          <Suspense fallback={<div className="loading">Loading…</div>}>{page === 'learn' ? <LearningCenter /> : <SimulationCenter />}</Suspense>
+        </main>
+      ) : <>
       <main className="workspace">
         <Suspense fallback={<div className="loading">Loading {view === 'map' ? 'map' : '3D twin'}…</div>}>
           {view === 'map' ? <MapView /> : <Twin3D />}
@@ -48,6 +59,7 @@ export default function App() {
       </main>
       <ContextPanel />
       <Timeline />
+      </>}
       <StatusStrip />
       <BottomNav />
       {reportOpen && <ReportModal />}

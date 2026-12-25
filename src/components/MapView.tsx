@@ -9,6 +9,7 @@ import { activeAlerts } from '../engine/model'
 import { SEVERITY_ORDER } from '../engine/alerts'
 import { useSim, viewWorld, type LayerId } from '../store/sim'
 import * as G from '../lib/geojson'
+import { buildingsFC, contextFC, loadBuildings, loadContext } from '../lib/context'
 import { updateVehicles } from '../lib/vehicles'
 import { ASPECTS, SIGNAL_ICON_RATIO, signalIcon } from '../lib/signalIcons'
 import { DEPT_COLOR, SEVERITY_COLOR } from '../lib/theme'
@@ -26,8 +27,8 @@ const blank = (theme: Theme): StyleSpecification => ({ version: 8, sources: {}, 
 
 /** Overlay colours that sit on the basemap itself and so differ between themes. Data colours stay the same. */
 const MAP_INK = {
-  dark: { casing: '#070d18', minorRoad: '#56657d', closed: '#ffffff', corridor: '#e2e8f0', corridorNow: '#f8fafc', node: '#f8fafc', nodeFill: '#0f172a', pond: '#0c4a6e', drainBed: '#0f3b3a', waterBed: '#0c3a57', towerFill: '#0f172a', hv: '#fde68a', off: '#334155', idle: '#475569', vehicle: '#e2e8f0', bigVehicle: '#fde68a', arrow: '#e2e8f0', floodLow: '#334155' },
-  light: { casing: '#ffffff', minorRoad: '#94a3b8', closed: '#0f172a', corridor: '#334155', corridorNow: '#0f172a', node: '#0f172a', nodeFill: '#ffffff', pond: '#7dd3fc', drainBed: '#ccfbf1', waterBed: '#bae6fd', towerFill: '#ffffff', hv: '#d97706', off: '#cbd5e1', idle: '#94a3b8', vehicle: '#334155', bigVehicle: '#b45309', arrow: '#334155', floodLow: '#94a3b8' },
+  dark: { casing: '#070d18', minorRoad: '#56657d', closed: '#ffffff', corridor: '#e2e8f0', corridorNow: '#f8fafc', node: '#f8fafc', nodeFill: '#0f172a', pond: '#0c4a6e', drainBed: '#0f3b3a', waterBed: '#0c3a57', towerFill: '#0f172a', hv: '#fde68a', off: '#334155', idle: '#475569', vehicle: '#e2e8f0', bigVehicle: '#fde68a', arrow: '#e2e8f0', floodLow: '#334155', building: '#1c2840', buildingLine: '#33435f', facility: '#5b3a5a', wetland: '#0f2f2c', grass: '#12291f', wood: '#12331f', cemetery: '#1a2b26', pitch: '#1f3423', station: '#1d2536', rail: '#7c8aa3', busway: '#7a4b52', label: '#dbe4f0', halo: '#0a1120' },
+  light: { casing: '#ffffff', minorRoad: '#94a3b8', closed: '#0f172a', corridor: '#334155', corridorNow: '#0f172a', node: '#0f172a', nodeFill: '#ffffff', pond: '#7dd3fc', drainBed: '#ccfbf1', waterBed: '#bae6fd', towerFill: '#ffffff', hv: '#d97706', off: '#cbd5e1', idle: '#94a3b8', vehicle: '#334155', bigVehicle: '#b45309', arrow: '#334155', floodLow: '#94a3b8', building: '#d5dce6', buildingLine: '#b3bfce', facility: '#eec3da', wetland: '#cfe8df', grass: '#d9ecd0', wood: '#c3e0bb', cemetery: '#d3e2cf', pitch: '#c9e6b8', station: '#dfe3ee', rail: '#64748b', busway: '#e3a3a3', label: '#1e293b', halo: '#ffffff' },
 }
 
 // last camera, so a theme switch (which rebuilds the map) keeps the view
@@ -48,10 +49,11 @@ async function resolveStyle(theme: Theme): Promise<{ style: string | StyleSpecif
 
 const LAYER_GROUPS: Record<LayerId, string[]> = {
   basemap: [],
+  context: ['tw-areas', 'tw-pitch-line', 'tw-buildings', 'tw-busway', 'tw-rail', 'tw-rail-ties'],
   zones: ['tw-zones-fill', 'tw-zones-line'],
   catchments: ['tw-catch-line'],
   flood: ['tw-flood-fill', 'tw-flood-line'],
-  roads: ['tw-roads-casing', 'tw-roads', 'tw-roads-closed', 'tw-oneway'],
+  roads: ['tw-roads-casing', 'tw-roads', 'tw-roads-closed', 'tw-oneway', 'tw-street-names'],
   signals: ['tw-signal-junction', 'tw-signal-heads'],
   corridor: ['tw-corridor-base', 'tw-corridor', 'tw-route-nodes'],
   drainage: ['tw-ponds', 'tw-river', 'tw-minor-drains', 'tw-drain-bed', 'tw-drain-flow'],
@@ -102,7 +104,7 @@ export default function MapView() {
       if (cancelled || !el.current) return
       useSim.getState().setBasemap(ok ? 'ok' : 'fallback')
       const m = new maplibregl.Map({
-        container: el.current, style, center: lastCamera?.center ?? [ORIGIN.lon, ORIGIN.lat], zoom: lastCamera?.zoom ?? 14.1, pitch: lastCamera?.pitch ?? 38, bearing: lastCamera?.bearing ?? -12,
+        container: el.current, style, center: lastCamera?.center ?? [ORIGIN.lon, ORIGIN.lat], zoom: lastCamera?.zoom ?? 14.3, pitch: lastCamera?.pitch ?? 0, bearing: lastCamera?.bearing ?? 0, // north up, straight down
         attributionControl: { compact: true }, maxPitch: 70,
       })
       map = m
@@ -112,7 +114,7 @@ export default function MapView() {
       m.on('error', (e) => { if (String(e.error?.message ?? '').includes('Failed to fetch')) useSim.getState().setBasemap('fallback') })
       m.on('load', () => {
         if (!map) return
-        addLayers(map)
+        addLayers(map, ok)
         addMarkers(map)
         ready.current = true
         syncOps(map)
@@ -167,8 +169,25 @@ export default function MapView() {
     if (target) map.easeTo({ center: target, zoom: Math.max(map.getZoom(), 15), duration: 900 })
   }, [selection])
 
-  function addLayers(map: MLMap) {
+  function addLayers(map: MLMap, hasBasemap: boolean) {
     const w = viewWorld()
+    // ground, streets and networks go under the basemap's own street and place names
+    // (some styles mix a few labels in among their streets and buildings, so start after the last of those)
+    const base = map.getStyle().layers ?? []
+    const firstLabel = base.slice(base.reduce((last, l, i) => (l.type !== 'symbol' && !('source-layer' in l && l['source-layer'] === 'boundary') ? i : last), -1) + 1).find((l) => l.type === 'symbol')?.id
+    // street names now sit on our coloured streets: give them readable ink
+    for (const l of base) if (l.type === 'symbol' && l['source-layer'] === 'transportation_name' && l.layout?.['text-field'] && !/shield/.test(l.id)) {
+      map.setPaintProperty(l.id, 'text-color', ink.label)
+      map.setPaintProperty(l.id, 'text-halo-color', ink.halo)
+      map.setPaintProperty(l.id, 'text-halo-width', 1.5)
+    }
+    const ground = (l: maplibregl.LayerSpecification) => map.addLayer(l, firstLabel)
+    const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] }
+    map.addSource('context', { type: 'geojson', data: empty })
+    map.addSource('buildings', { type: 'geojson', data: empty })
+    const fill = (id: string, data: GeoJSON.FeatureCollection) => { if (mapRef.current === map) (map.getSource(id) as GeoJSONSource | undefined)?.setData(data) }
+    loadContext().then((c) => fill('context', contextFC(c)))
+    loadBuildings().then((b) => fill('buildings', buildingsFC(b)))
     map.addSource('zones', { type: 'geojson', data: G.zonesFC(w) })
     map.addSource('catchments', { type: 'geojson', data: G.catchmentsFC })
     map.addSource('flood', { type: 'geojson', data: G.floodFC(w) })
@@ -187,43 +206,57 @@ export default function MapView() {
     map.addSource('signalHeads', { type: 'geojson', data: G.signalHeadsFC(w) })
     map.addImage('tw-arrow', arrowImage(ink.arrow), { pixelRatio: 2 })
 
-    map.addLayer({ id: 'tw-zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['case', ['==', ['get', 'low'], 1], 0.22, 0.06] } })
-    map.addLayer({ id: 'tw-zones-line', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'color'], 'line-width': 1.2, 'line-opacity': 0.6, 'line-dasharray': [4, 3] } })
-    map.addLayer({ id: 'tw-catch-line', type: 'line', source: 'catchments', paint: { 'line-color': '#2dd4bf', 'line-width': 1, 'line-opacity': 0.55, 'line-dasharray': [2, 2] } })
-    map.addLayer({ id: 'tw-flood-fill', type: 'fill', source: 'flood', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0 } })
-    map.addLayer({ id: 'tw-flood-line', type: 'line', source: 'flood', paint: { 'line-color': ['case', ['>', ['get', 'depth'], 0.3], '#ef4444', ['>', ['get', 'depth'], 0.05], '#60a5fa', ink.floodLow], 'line-width': ['case', ['>', ['get', 'depth'], 0.05], 2, 1], 'line-dasharray': [3, 2] } })
-    // street hierarchy styled like a web map: casing + fill, widths by road class; free-flowing minor streets stay neutral
-    const zw = (k13: number, k17: number): maplibregl.ExpressionSpecification => ['interpolate', ['exponential', 1.6], ['zoom'], 13, ['*', ['get', 'width'], k13], 18, ['*', ['get', 'width'], k17]]
-    map.addLayer({ id: 'tw-roads-casing', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'rank'] }, paint: { 'line-color': ink.casing, 'line-opacity': 0.9, 'line-width': zw(0.9, 6.2) } })
-    map.addLayer({ id: 'tw-roads', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'rank'] }, paint: {
+    // true-to-scale widths from zoom 16 up (px = metres × 0.843 × 2^(zoom − 16) at this latitude); a legible minimum below that
+    const PX16 = 0.843
+    const metres = (m: number | maplibregl.ExpressionSpecification, at13: number | maplibregl.ExpressionSpecification, pad = 0): maplibregl.ExpressionSpecification =>
+      ['interpolate', ['exponential', 2], ['zoom'], 13, at13, 16, ['+', ['*', m, PX16], pad], 20, ['+', ['*', m, PX16 * 16], pad]] as unknown as maplibregl.ExpressionSpecification
+    ground({ id: 'tw-areas', type: 'fill', source: 'context', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-opacity': 0.9, 'fill-color': ['match', ['get', 'kind'], 'wetland', ink.wetland, 'wood', ink.wood, 'cemetery', ink.cemetery, 'pitch', ink.pitch, 'station', ink.station, ink.grass] } })
+    ground({ id: 'tw-pitch-line', type: 'line', source: 'context', minzoom: 15, filter: ['==', ['get', 'kind'], 'pitch'], paint: { 'line-color': ink.label, 'line-opacity': 0.25, 'line-width': 1 } })
+    ground({ id: 'tw-zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['case', ['==', ['get', 'low'], 1], 0.22, 0.06] } })
+    ground({ id: 'tw-zones-line', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'color'], 'line-width': 1.2, 'line-opacity': 0.6, 'line-dasharray': [4, 3] } })
+    ground({ id: 'tw-catch-line', type: 'line', source: 'catchments', paint: { 'line-color': '#2dd4bf', 'line-width': 1, 'line-opacity': 0.55, 'line-dasharray': [2, 2] } })
+    ground({ id: 'tw-flood-fill', type: 'fill', source: 'flood', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0 } })
+    ground({ id: 'tw-flood-line', type: 'line', source: 'flood', paint: { 'line-color': ['case', ['>', ['get', 'depth'], 0.3], '#ef4444', ['>', ['get', 'depth'], 0.05], '#60a5fa', ink.floodLow], 'line-width': ['case', ['>', ['get', 'depth'], 0.05], 2, 1], 'line-dasharray': [3, 2] } })
+    ground({ id: 'tw-ponds', type: 'fill', source: 'mappedWater', filter: ['==', ['get', 'kind'], 'pond'], paint: { 'fill-color': ink.pond, 'fill-opacity': 0.75, 'fill-outline-color': '#38bdf8' } })
+    ground({ id: 'tw-river', type: 'line', source: 'mappedWater', filter: ['==', ['get', 'kind'], 'river'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1d6fa5', 'line-width': metres(['get', 'm'], 3) } })
+    ground({ id: 'tw-minor-drains', type: 'line', source: 'mappedWater', filter: ['==', ['get', 'kind'], 'drain'], paint: { 'line-color': '#2b8a9c', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 0.6, 17, 2], 'line-opacity': 0.8 } })
+    ground({ id: 'tw-drain-bed', type: 'line', source: 'drainage', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ink.drainBed, 'line-width': ['*', ['get', 'width'], 1.6] } })
+    ground({ id: 'tw-drain-flow', type: 'line', source: 'drainage', layout: { 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
+    ground({ id: 'tw-buildings', type: 'fill', source: 'buildings', minzoom: 13.6, paint: { 'fill-color': ['case', ['==', ['get', 'fac'], 1], ink.facility, ink.building], 'fill-outline-color': ink.buildingLine, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 13.6, 0.4, 15, 0.95] } })
+    ground({ id: 'tw-busway', type: 'line', source: 'context', filter: ['==', ['get', 'kind'], 'busway'], layout: { 'line-join': 'round' }, paint: { 'line-color': ink.busway, 'line-width': metres(3.5, 1) } })
+    ground({ id: 'tw-rail', type: 'line', source: 'context', filter: ['==', ['get', 'kind'], 'rail'], paint: { 'line-color': ink.rail, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, ['case', ['==', ['get', 'sgr'], 1], 1.4, 0.6], 18, ['case', ['==', ['get', 'sgr'], 1], 3, 1.6]] } })
+    ground({ id: 'tw-rail-ties', type: 'line', source: 'context', minzoom: 15, filter: ['==', ['get', 'kind'], 'rail'], paint: { 'line-color': ink.rail, 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 15, 3, 18, 9], 'line-dasharray': [0.25, 1.6], 'line-opacity': 0.8 } })
+    // street hierarchy styled like a web map: casing + fill, real carriageway widths; free-flowing minor streets stay neutral
+    ground({ id: 'tw-roads-casing', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'rank'] }, paint: { 'line-color': ink.casing, 'line-opacity': 0.9, 'line-width': metres(['get', 'm'], ['*', ['get', 'width'], 0.9], 2) } })
+    ground({ id: 'tw-roads', type: 'line', source: 'roads', layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'rank'] }, paint: {
       'line-color': ['case', ['all', ['==', ['get', 'level'], 'free'], ['<', ['get', 'rank'], 3]], ink.minorRoad, ['get', 'color']],
-      'line-opacity': 0.92, 'line-width': zw(0.55, 4.6) } })
-    map.addLayer({ id: 'tw-oneway', type: 'symbol', source: 'roads', minzoom: 15.3, filter: ['==', ['get', 'oneway'], 1], layout: { 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-image': 'tw-arrow', 'icon-size': ['interpolate', ['linear'], ['zoom'], 15.3, 0.55, 18, 1], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' }, paint: { 'icon-opacity': 0.75 } })
-    map.addLayer({ id: 'tw-roads-closed', type: 'line', source: 'roads', filter: ['==', ['get', 'user'], 1], paint: { 'line-color': ink.closed, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 3, 17, 9], 'line-dasharray': [0.6, 0.6], 'line-opacity': 0.9 } })
-    map.addLayer({ id: 'tw-corridor-base', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'base'], paint: { 'line-color': ink.corridor, 'line-width': 2, 'line-opacity': 0.5, 'line-dasharray': [1, 2] } })
-    map.addLayer({ id: 'tw-corridor', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'now'], paint: { 'line-color': ink.corridorNow, 'line-width': 1.5, 'line-opacity': 0.8, 'line-gap-width': 6, 'line-blur': 0.5 } })
-    map.addLayer({ id: 'tw-route-nodes', type: 'circle', source: 'routeNodes', paint: {
+      'line-opacity': 0.92, 'line-width': metres(['get', 'm'], ['*', ['get', 'width'], 0.55]) } })
+    ground({ id: 'tw-oneway', type: 'symbol', source: 'roads', minzoom: 15.3, filter: ['==', ['get', 'oneway'], 1], layout: { 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-image': 'tw-arrow', 'icon-size': ['interpolate', ['linear'], ['zoom'], 15.3, 0.55, 18, 1], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' }, paint: { 'icon-opacity': 0.75 } })
+    ground({ id: 'tw-roads-closed', type: 'line', source: 'roads', filter: ['==', ['get', 'user'], 1], paint: { 'line-color': ink.closed, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 3, 17, 9], 'line-dasharray': [0.6, 0.6], 'line-opacity': 0.9 } })
+    ground({ id: 'tw-corridor-base', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'base'], paint: { 'line-color': ink.corridor, 'line-width': 2, 'line-opacity': 0.5, 'line-dasharray': [1, 2] } })
+    ground({ id: 'tw-corridor', type: 'line', source: 'corridor', filter: ['==', ['get', 'kind'], 'now'], paint: { 'line-color': ink.corridorNow, 'line-width': 1.5, 'line-opacity': 0.8, 'line-gap-width': 6, 'line-blur': 0.5 } })
+    ground({ id: 'tw-route-nodes', type: 'circle', source: 'routeNodes', paint: {
       'circle-radius': ['match', ['get', 'kind'], 'affected', 9, 7],
       'circle-color': ['match', ['get', 'kind'], 'affected', 'rgba(0,0,0,0)', 'from', ink.node, ink.nodeFill],
       'circle-stroke-color': ['match', ['get', 'kind'], 'affected', '#f43f5e', ink.node],
       'circle-stroke-width': ['match', ['get', 'kind'], 'affected', 2, 2.5] } })
-    map.addLayer({ id: 'tw-ponds', type: 'fill', source: 'mappedWater', filter: ['==', ['get', 'kind'], 'pond'], paint: { 'fill-color': ink.pond, 'fill-opacity': 0.75, 'fill-outline-color': '#38bdf8' } })
-    map.addLayer({ id: 'tw-river', type: 'line', source: 'mappedWater', filter: ['==', ['get', 'kind'], 'river'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1d6fa5', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 3, 17, 14] } })
-    map.addLayer({ id: 'tw-minor-drains', type: 'line', source: 'mappedWater', filter: ['==', ['get', 'kind'], 'drain'], paint: { 'line-color': '#2b8a9c', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 0.6, 17, 2], 'line-opacity': 0.8 } })
-    map.addLayer({ id: 'tw-drain-bed', type: 'line', source: 'drainage', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ink.drainBed, 'line-width': ['*', ['get', 'width'], 1.6] } })
-    map.addLayer({ id: 'tw-drain-flow', type: 'line', source: 'drainage', layout: { 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
-    map.addLayer({ id: 'tw-water-bed', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': ink.waterBed, 'line-width': ['+', ['get', 'width'], 2] } })
-    map.addLayer({ id: 'tw-water-flow', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'flowing'], 1], '#38bdf8', ink.idle], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
-    map.addLayer({ id: 'tw-substation', type: 'fill', source: 'grid', filter: ['==', ['get', 'kind'], 'substation'], paint: { 'fill-color': '#f5b942', 'fill-opacity': 0.18, 'fill-outline-color': '#f5b942' } })
-    map.addLayer({ id: 'tw-hv', type: 'line', source: 'grid', filter: ['==', ['get', 'kind'], 'hv'], paint: { 'line-color': ink.hv, 'line-width': 1.8, 'line-opacity': 0.9 } })
-    map.addLayer({ id: 'tw-hv-towers', type: 'circle', source: 'grid', filter: ['==', ['get', 'kind'], 'tower'], paint: { 'circle-radius': 3, 'circle-color': ink.towerFill, 'circle-stroke-color': ink.hv, 'circle-stroke-width': 1.5 } })
-    map.addLayer({ id: 'tw-power', type: 'line', source: 'power', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'on'], 1], ['get', 'color'], ink.idle], 'line-width': 1.6, 'line-dasharray': [6, 2] } })
-    map.addLayer({ id: 'tw-waste-route', type: 'line', source: 'wasteRoutes', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#a3e635', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [1, 1.5] } })
-    map.addLayer({ id: 'tw-streetlights', type: 'circle', source: 'streetlights', minzoom: 14, paint: {
+    ground({ id: 'tw-water-bed', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': ink.waterBed, 'line-width': ['+', ['get', 'width'], 2] } })
+    ground({ id: 'tw-water-flow', type: 'line', source: 'water', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'flowing'], 1], '#38bdf8', ink.idle], 'line-width': ['get', 'width'], 'line-dasharray': DASH_FRAMES[0] } })
+    ground({ id: 'tw-substation', type: 'fill', source: 'grid', filter: ['==', ['get', 'kind'], 'substation'], paint: { 'fill-color': '#f5b942', 'fill-opacity': 0.18, 'fill-outline-color': '#f5b942' } })
+    ground({ id: 'tw-hv', type: 'line', source: 'grid', filter: ['==', ['get', 'kind'], 'hv'], paint: { 'line-color': ink.hv, 'line-width': 1.8, 'line-opacity': 0.9 } })
+    ground({ id: 'tw-hv-towers', type: 'circle', source: 'grid', filter: ['==', ['get', 'kind'], 'tower'], paint: { 'circle-radius': 3, 'circle-color': ink.towerFill, 'circle-stroke-color': ink.hv, 'circle-stroke-width': 1.5 } })
+    ground({ id: 'tw-power', type: 'line', source: 'power', layout: { 'line-join': 'round' }, paint: { 'line-color': ['case', ['==', ['get', 'on'], 1], ['get', 'color'], ink.idle], 'line-width': 1.6, 'line-dasharray': [6, 2] } })
+    ground({ id: 'tw-waste-route', type: 'line', source: 'wasteRoutes', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#a3e635', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [1, 1.5] } })
+    ground({ id: 'tw-streetlights', type: 'circle', source: 'streetlights', minzoom: 14, paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 1, 17, 2.6],
       'circle-color': ['case', ['==', ['get', 'on'], 1], '#ffd27a', ink.off],
       'circle-blur': ['case', ['==', ['get', 'on'], 1], 0.6, 0] } })
-    map.addLayer({ id: 'tw-vehicles', type: 'circle', source: 'vehicles', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 1.4, 17, 3.6, 19, 6], 'circle-color': ['case', ['<', ['get', 'k'], 2], ink.bigVehicle, ink.vehicle], 'circle-opacity': 0.95, 'circle-blur': 0.2 } })
+    ground({ id: 'tw-vehicles', type: 'circle', source: 'vehicles', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 1.4, 17, 3.6, 19, 6], 'circle-color': ['case', ['<', ['get', 'k'], 2], ink.bigVehicle, ink.vehicle], 'circle-opacity': 0.95, 'circle-blur': 0.2 } })
+
+    // no basemap: draw our own street names, so the map can still be read
+    if (!hasBasemap) map.addLayer({ id: 'tw-street-names', type: 'symbol', source: 'roads', minzoom: 14.5, filter: ['all', ['>=', ['get', 'rank'], 1], ['!', ['in', 'Unnamed', ['get', 'name']]]],
+      layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-field': ['get', 'name'], 'text-font': ['Open Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 14.5, 10, 18, 14], 'symbol-sort-key': ['-', 0, ['get', 'rank']] },
+      paint: { 'text-color': ink.label, 'text-halo-color': ink.halo, 'text-halo-width': 1.6 } })
 
     // traffic-signal icons above the traffic: one per junction when zoomed out, one per approach close in
     for (const a of ASPECTS) {

@@ -39,10 +39,11 @@
   --blue-text: #bfdbfe;
   --lime-text: #d9f99d;
   /* tinted alert surfaces */
-  --warn-bg: var(--warn-bg);
-  --alarm-bg: var(--alarm-bg);
-  --worse-bg: var(--worse-bg);
-  --pb-bg: var(--pb-bg);
+  --warn-bg: #422006aa;
+  --alarm-bg: #450a0a99;
+  --worse-bg: #431407aa;
+  --pb-bg: #1a1405;
+  --tl-past: #00000066;
   color-scheme: dark;
 }
 :root[data-theme='light'] {
@@ -190,10 +191,13 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .maplibregl-ctrl-group button + button { border-top-color: var(--line-2) !important; }
 .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(0.85); }
 .maplibregl-ctrl-scale { background: var(--glass) !important; color: var(--muted) !important; border-color: var(--line-2) !important; }
-.maplibregl-ctrl-attrib { background: var(--glass) !important; color: var(--muted); }
-.maplibregl-ctrl-attrib a { color: var(--link); }
+.maplibregl-ctrl-attrib { background: var(--glass) !important; color: var(--muted) !important; }
+.maplibregl-ctrl-attrib a { color: var(--link) !important; }
 
 .twin-note { position: absolute; left: 12px; top: 12px; max-width: 330px; background: var(--glass); border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px; font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; backdrop-filter: blur(6px); }
+.compass { position: absolute; right: 12px; top: 12px; width: 46px; height: 46px; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-2); background: var(--glass); backdrop-filter: blur(6px); color: var(--text); cursor: pointer; z-index: 3; }
+.compass:hover { background: var(--line-2); }
+.compass:focus-visible { outline: 2px solid var(--line-2); outline-offset: 2px; }
 .twin-note b { color: var(--text); font-size: 12px; padding-right: 22px; }
 .twin-note-x { position: absolute; top: 5px; right: 5px; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; transition: background 0.15s, color 0.15s; }
 .twin-note-x:hover { background: var(--line-2); color: var(--text); }

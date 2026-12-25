@@ -7,9 +7,12 @@ import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import * as echarts from 'echarts/core'
 import { ASSETS, DEPT_LABEL, FLOOD_CELLS, REACHES, type Dept } from '../engine/city'
-import { MODEL_VERSION, activeAlerts, type World } from '../engine/model'
+import { DEFAULT_SEED as SEED, MODEL_VERSION, activeAlerts, type World } from '../engine/model'
 import { readingsFor } from '../engine/telemetry'
 import type { History } from '../engine/history'
+import { METRICS, METRIC_KEYS, SERIES, type RunResult } from '../engine/experiment'
+import type { LabRun } from '../store/lab'
+import type { ReportInfo } from '../components/simulate/LabReport'
 import { currentRecord, STEPS } from './scenarioTracker'
 import { fmtClock, fmtDate } from './format'
 import { useOps } from '../store/ops'
@@ -29,7 +32,7 @@ const INK: [number, number, number] = [15, 23, 42]
 const MUTED: [number, number, number] = [100, 116, 139]
 const AMBER: [number, number, number] = [180, 83, 9]
 
-function chartImage(series: { name: string; data: [number, number][]; color: string }[], unit: string, w = 900, h = 300, markLine?: number): string {
+function chartImage(series: { name: string; data: [number, number][]; color: string }[], unit: string, w = 900, h = 300, markLine?: number, fromZero = false): string {
   const div = document.createElement('div')
   div.style.cssText = `position:fixed;left:-10000px;top:0;width:${w}px;height:${h}px`
   document.body.appendChild(div)
@@ -40,7 +43,7 @@ function chartImage(series: { name: string; data: [number, number][]; color: str
     grid: { left: 56, right: 16, top: 34, bottom: 30 },
     legend: { top: 4, right: 8, textStyle: { color: '#334155', fontSize: 12 } },
     xAxis: { type: 'time', axisLabel: { color: '#475569', formatter: fmt }, axisLine: { lineStyle: { color: '#94a3b8' } } },
-    yAxis: { type: 'value', name: unit, nameTextStyle: { color: '#475569' }, axisLabel: { color: '#475569' }, splitLine: { lineStyle: { color: '#e2e8f0' } }, scale: true },
+    yAxis: { type: 'value', name: unit, nameTextStyle: { color: '#475569' }, axisLabel: { color: '#475569' }, splitLine: { lineStyle: { color: '#e2e8f0' } }, scale: !fromZero },
     series: series.map((s, i) => ({
       name: s.name, type: 'line', showSymbol: false, data: s.data, lineStyle: { width: 2, color: s.color }, itemStyle: { color: s.color },
       markLine: i === 0 && markLine != null ? { symbol: 'none', label: { show: false }, lineStyle: { color: '#dc2626', type: 'dashed' }, data: [{ yAxis: markLine }] } : undefined,
@@ -54,7 +57,9 @@ function chartImage(series: { name: string; data: [number, number][]; color: str
 
 interface Ctx { doc: jsPDF; y: number }
 
-function newDoc(title: string, w: World): Ctx {
+const simTime = (w: World) => `generated ${fmtDate(w.t)} ${fmtClock(w.t)} EAT (simulation time)`
+
+function newDoc(title: string, w: World | null): Ctx {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   doc.setProperties({ title: pdfSafe(title), subject: 'Simulated demonstration report', creator: 'Smart City Digital Twin (demo)' })
   doc.setFillColor(11, 18, 32)
@@ -62,7 +67,7 @@ function newDoc(title: string, w: World): Ctx {
   doc.setTextColor(255, 255, 255)
   doc.setFont('helvetica', 'bold').setFontSize(16).text(pdfSafe(title), M, 13)
   doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(203, 213, 225)
-  doc.text(pdfSafe(`Smart City Infrastructure Digital Twin - Dar es Salaam demonstration zone - generated ${fmtDate(w.t)} ${fmtClock(w.t)} EAT (simulation time)`), M, 20)
+  doc.text(pdfSafe(`Smart City Infrastructure Digital Twin - Dar es Salaam demonstration zone${w ? ` - ${simTime(w)}` : ''}`), M, 20)
   doc.setFillColor(254, 243, 199)
   doc.rect(M, 34, PAGE_W - 2 * M, 9, 'F')
   doc.setTextColor(...AMBER).setFont('helvetica', 'bold').setFontSize(8.5)
@@ -110,7 +115,7 @@ function ensure(c: Ctx, need: number) {
   if (c.y + need > 282) { c.doc.addPage(); c.y = 20 }
 }
 
-function finish(c: Ctx, w: World, name: string) {
+function finish(c: Ctx, w: Pick<World, 'seed0'>, name: string) {
   const n = c.doc.getNumberOfPages()
   for (let i = 1; i <= n; i++) {
     c.doc.setPage(i)
@@ -219,4 +224,36 @@ export function dataQualityReportPdf(w: World, h: History) {
   const total = ASSETS.reduce((n, a) => n + readingsFor(w, a.id).length, 0)
   kv(c, [['Telemetry points', String(total)], ['Freshness threshold (rain gauges)', '5 minutes'], ['History retained', `${h.count} one-minute samples`]])
   finish(c, w, 'data-quality-report.pdf')
+}
+
+/** Student lab report: own words, prediction, charts and results of an experiment. */
+export function labReportPdf(base: RunResult, runs: LabRun[], info: ReportInfo, text: { name: string; observed: string; conclusion: string }) {
+  const COLORS = ['#257de0', '#d9590f', '#008f73', '#b07800']
+  const day = Date.UTC(2026, 0, 12) + (base.config.startHour - 3) * 3600_000
+  const blank = 'Not filled in.'
+  const c = newDoc(`Lab report: ${info.title}`, null)
+  kv(c, [
+    ['Name or group', text.name || blank],
+    ['Question', info.question],
+    ...(info.prediction ? [['Prediction', info.prediction], ['What the model showed', info.outcome ?? '']] as [string, string][] : []),
+    ['Runs', ['Ordinary day', ...runs.map((r) => r.label)].join('; ')],
+    ['Simulated period', `${base.config.hours} h from ${String(base.config.startHour).padStart(2, '0')}:00`],
+  ])
+  heading(c, 'What I observed')
+  para(c, text.observed || blank, 10, INK)
+  heading(c, 'Conclusion')
+  para(c, text.conclusion || blank, 10, INK)
+  heading(c, 'Results')
+  const show = (k: (typeof METRIC_KEYS)[number], v: number) => (isFinite(v) ? v.toFixed(METRICS[k].decimals) : 'No route')
+  const changed = METRIC_KEYS.filter((k) => runs.some((r) => show(k, r.result.metrics[k]) !== show(k, base.metrics[k])))
+  if (changed.length) table(c, [['Result', 'Unit', 'Ordinary day', ...runs.map((r) => r.label)]], changed.map((k) => [METRICS[k].label, METRICS[k].unit, show(k, base.metrics[k]), ...runs.map((r) => show(k, r.result.metrics[k]))]), { 0: { cellWidth: 52 } })
+  else para(c, 'Nothing measurable changed compared with an ordinary day.')
+  for (const k of info.charts) {
+    const pts = (r: RunResult) => r.t.flatMap((t, i): [number, number][] => (isFinite(r.series[k][i]) ? [[day + t * 60000, r.series[k][i]]] : []))
+    heading(c, `${SERIES[k].label} (${SERIES[k].unit})`, 66)
+    image(c, chartImage([{ name: 'Ordinary day', data: pts(base), color: '#94a3b8' }, ...runs.map((r, i) => ({ name: r.label, data: pts(r.result), color: COLORS[i] }))], '', 900, 270, undefined, true), 52)
+  }
+  heading(c, 'About the model')
+  para(c, 'Results come from a simplified model with sample data. They show how city systems affect each other. They are not forecasts and do not describe the real networks of Dar es Salaam.')
+  finish(c, { seed0: SEED }, `lab-report-${info.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pdf`)
 }

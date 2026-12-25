@@ -1,8 +1,8 @@
 """
 Build real-geometry context for the utility layers from Overture Maps (OpenStreetMap-derived) extracts.
 
-Real (from the map data): stream and drain centrelines, Msimbazi River, Jangwani retention pond, the
-mapped substation and its high-voltage tower line, mapped traffic signals, water towers, and the
+Traced: the Msimbazi River channel, from Sentinel-2 imagery (the map line is 10-40 m off the present channel).
+Real (from the map data): stream and drain centrelines, ponds, the mapped substation and its high-voltage tower line, mapped traffic signals, water towers, and the
 footprints of the public facilities used in the model.
 Modelled (derived here): flood-prone cells (stretches of real streams where they meet main roads),
 drainage catchments (land nearest each reach), water service zones.
@@ -48,6 +48,11 @@ roads = json.load(open(f'{out}/roads.json'))
 # ---------------- streams and drains
 waterways = []  # (class, LineString)
 river, ponds = [], []
+# channel centreline traced from cloud-free Sentinel-2 scenes, July-October 2026 (10 m pixels, so about +/- 5 m)
+RIVER_TRACE = [(-1251, 152), (-1201, 196), (-1167, 239), (-1142, 289), (-1132, 339), (-1123, 402), (-1107, 464), (-1092, 527),
+               (-1070, 583), (-1039, 633), (-1014, 668), (-995, 706), (-982, 746), (-939, 783), (-889, 833), (-832, 877), (-776, 921),
+               (-739, 967), (-707, 1021), (-692, 1064), (-684, 1127)]
+river.append({'name': 'Msimbazi River', 'width': 18, 'pts': pts(LineString(RIVER_TRACE).intersection(ZONE), 0.5)})
 for f in water:
     p = f['properties']
     g = to_local(f['geometry'])
@@ -55,10 +60,10 @@ for f in water:
         for l in lines_of(g.intersection(ZONE.buffer(150))):
             waterways.append((p['class'], l))
     elif p['class'] == 'river':
-        for l in lines_of(g.intersection(ZONE)):
-            if l.length > 50: river.append({'name': (p.get('names') or {}).get('primary') or 'River', 'pts': pts(l, 2)})
+        pass  # replaced by RIVER_TRACE below
     elif p['class'] in ('reservoir', 'pond', 'water') and g.geom_type in ('Polygon', 'MultiPolygon'):
         gi = g.intersection(ZONE)
+        if ['natural', 'wetland'] in [list(t) for t in p.get('source_tags') or []]: continue  # seasonal wetland: see build_context.py
         if gi.area > 300: ponds.append({'name': (p.get('names') or {}).get('primary') or 'Pond', 'poly': ring(gi, 2)})
 
 # graph over all waterways, endpoints snapped to 6 m
@@ -115,6 +120,13 @@ def cell_on(reach, prefer=0.5):
 flood = {}
 for fid, rid, pref in (('FC-1', 'D1-N', 0.55), ('FC-3', 'D1-M', 0.35), ('FC-2', 'D1-S', 0.5)):
     poly, c = cell_on(reaches[rid], pref)
+    if fid == 'FC-2':  # Jangwani: where the lower stream passes under Morogoro Road, the stretch that floods in practice
+        morogoro = unary_union([LineString(e['pts']) for e in roads['edges'] if e['name'] == 'Morogoro Road'])
+        hit = main.intersection(morogoro)
+        s = main.project(hit.centroid)
+        poly = substring(main, s - 120, s + 170).buffer(75, join_style=1).difference(Polygon(flood['FC-3']['poly']).buffer(8))
+        poly = max(poly.geoms, key=lambda q: q.area) if hasattr(poly, 'geoms') else poly
+        c = (round(hit.centroid.x, 1), round(hit.centroid.y, 1))
     flood[fid] = {'poly': ring(poly, 3), 'center': c, 'reach': rid}
 
 # ---------------- partitions by nearest feature on a 40 m grid (modelled)
@@ -148,31 +160,34 @@ for f in infra:
     if p['class'] == 'substation' and g.geom_type == 'Polygon' and ZONE.contains(g.centroid): sub = g
     elif p['class'] in ('power_tower', 'portal'): towers.append(g)
     elif p['class'] == 'traffic_signals' and ZONE.contains(g): signals.append([round(g.x, 1), round(g.y, 1)])
+    elif p['class'] == 'artwork' and (p.get('names') or {}).get('primary') == 'Traffic Lights' and ZONE.contains(g):
+        signals.append([round(g.x, 1), round(g.y, 1)])  # signals tagged as artwork by mistake; most sit beside a mapped signal
     elif p['class'] == 'water_tower' and ZONE.contains(g): wtowers.append([round(g.x, 1), round(g.y, 1)])
-# order towers along the line, from the zone edge to the substation
-towers = [t for t in towers if t.distance(sub) < 1200]
-towers.sort(key=lambda t: -t.distance(sub))
-hv = [list(t.coords)[0] for t in towers] + [(sub.centroid.x, sub.centroid.y)]
-# extend to the zone edge along the first span direction
-(x0, y0), (x1, y1) = hv[0], hv[1]
-dx, dy = x0 - x1, y0 - y1; L = math.hypot(dx, dy)
-edge = LineString([(x0, y0), (x0 + dx / L * 400, y0 + dy / L * 400)]).intersection(ZONE)
-hv_line = ([list(edge.coords)[-1]] if not edge.is_empty else []) + hv
-substation = {'pos': [round(sub.centroid.x, 1), round(sub.centroid.y, 1)], 'poly': ring(sub, 0.5), 'hv': [[round(x, 1), round(y, 1)] for x, y in hv_line]}
+# overhead lines as mapped, clipped to the zone and drawn from the zone edge to the substation
+hv = []
+for f in infra:
+    if f['properties']['class'] != 'power_line': continue
+    for l in lines_of(to_local(f['geometry']).intersection(ZONE)):
+        cs = list(l.coords)
+        hv.append(cs if Point(cs[-1]).distance(sub) < Point(cs[0]).distance(sub) else cs[::-1])
+r1 = lambda c: [round(c[0], 1), round(c[1], 1)]
+substation = {'pos': r1(sub.centroid.coords[0]), 'poly': ring(sub, 0.5), 'hv': [[r1(c) for c in l] for l in hv],
+              'towers': [r1(t.coords[0]) for t in towers if ZONE.contains(t)]}
 
 # ---------------- facilities: real buildings named in the map data
 FAC = {'BLD-HOSP': 'Muhimbili National Hospital', 'BLD-SCH': 'Mchikichini Primary School', 'BLD-MKT': 'Kariakoo Market Corporation',
        'BLD-GOV': None, 'BLD-TERM': 'Old Central Railway Station'}
 facilities = {}
 for fid, name in FAC.items():
-    if not name: continue
-    cand = [to_local(f['geometry']) for f in blds if ((f['properties'].get('names') or {}).get('primary') == name)]
+    if not name:  # sample government block: the public office building at this point, shown under a generic name
+        cand = [g for g in map(lambda f: to_local(f['geometry']), blds) if g.contains(Point(757, 125))]
+    else: cand = [to_local(f['geometry']) for f in blds if ((f['properties'].get('names') or {}).get('primary') == name)]
     cand = [c for c in cand if ZONE.contains(c.centroid)]
     if not cand: print('missing', name, file=sys.stderr); continue
     g = max(cand, key=lambda c: c.area)
     rr = g.minimum_rotated_rectangle; cs = list(rr.exterior.coords)
     l1, l2 = math.dist(cs[0], cs[1]), math.dist(cs[1], cs[2])
-    facilities[fid] = {'name': name, 'pos': [round(g.centroid.x, 1), round(g.centroid.y, 1)], 'l': round(l1, 1), 'w': round(l2, 1),
+    facilities[fid] = {'name': name, 'poly': ring(g, 0.3), 'pos': [round(g.centroid.x, 1), round(g.centroid.y, 1)], 'l': round(l1, 1), 'w': round(l2, 1),
                        'angle': round(math.atan2(cs[1][1] - cs[0][1], cs[1][0] - cs[0][0]), 3), 'footprintM2': round(g.area)}
 
 data = {
