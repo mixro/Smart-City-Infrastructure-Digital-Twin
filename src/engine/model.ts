@@ -22,7 +22,7 @@ import {
 import { nextGaussian, nextRandom } from './rng'
 import { RULES, RULE_BY_ID, evaluateRule, type Alert, type Severity } from './alerts'
 
-export const MODEL_VERSION = 'sim-core 0.1.0'
+export const MODEL_VERSION = 'sim-core 0.1.1'
 export const TZ_OFFSET_H = 3 // East Africa Time (UTC+3), no DST
 
 export interface RainScenario {
@@ -170,7 +170,9 @@ export function step(w: World, dt: number) {
 
 function stepRain(w: World, dt: number) {
   const base = scenarioIntensity(w.inputs.rain, w.t)
-  const gust = base > 0 ? Math.max(0, 1 + ou(w, 'rain-gust', dt, 120, 0.18)) : 1
+  // always drawn, so a run with rain and one without use the same random sequence and differ only by cause
+  const gustNoise = ou(w, 'rain-gust', dt, 120, 0.18)
+  const gust = base > 0 ? Math.max(0, 1 + gustNoise) : 1
   const i = base * gust
   w.rain.intensity = i
   w.rain.accumMm += (i * dt) / 3600
@@ -321,6 +323,7 @@ function stepWater(w: World, dt: number, h: number) {
   const resHead = RESERVOIR.baseElevation + res.levelM
   const zB = w.zones['WZ-B']
   const bDef = WATER_ZONES.find((z) => z.id === 'WZ-B')!
+  const empty = res.volume <= 5 // nothing left to push into the network: every zone loses supply and pressure
   if (p2.running) {
     zB.served = zB.demand
     p2.flowLs = zB.served
@@ -334,22 +337,29 @@ function stepWater(w: World, dt: number, h: number) {
     p2.kW = 0
     zB.pressure = Math.max(20, headToKPa(avail - quadraticHeadLoss(zB.served, 0.02)))
   }
+  if (empty) { zB.served = 0; zB.pressure = 0; p2.flowLs = 0; p2.kW = 0 }
   p2.kWhPerM3 = energyPerM3(p2.kW, p2.flowLs / 1000)
   p2.energyKWh += energyKWh(p2.kW, dt)
 
   for (const id of ['WZ-A', 'WZ-C']) {
     const z = w.zones[id]
     const def = WATER_ZONES.find((x) => x.id === id)!
-    z.served = res.volume > 5 ? z.demand : 0
-    z.pressure = Math.max(0, headToKPa(resHead - def.elevation - quadraticHeadLoss(z.served, 0.0035) - 4) + ou(w, `wp-${id}`, dt, 60, 2))
+    z.served = empty ? 0 : z.demand
+    const noise = ou(w, `wp-${id}`, dt, 60, 2)
+    z.pressure = empty ? 0 : Math.max(0, headToKPa(resHead - def.elevation - quadraticHeadLoss(z.served, 0.0035) - 4) + noise)
   }
-  zB.pressure += ou(w, 'wp-WZ-B', dt, 60, 2)
+  const noiseB = ou(w, 'wp-WZ-B', dt, 60, 2)
+  if (!empty) zB.pressure += noiseB
 
   const outLs = w.zones['WZ-A'].served + w.zones['WZ-C'].served + zB.served
   res.volume = Math.min(RESERVOIR.capacityM3, Math.max(0, res.volume + ((p1.flowLs - outLs) / 1000) * dt))
   res.levelPct = (res.volume / RESERVOIR.capacityM3) * 100
   res.levelM = (res.volume / RESERVOIR.capacityM3) * RESERVOIR.depthM
 }
+
+/** Signalised ends of each road, looked up once: [approach, …] in the order forward, backward. */
+const SIGNAL_ENDS = new Map(ROADS.map((s) => [s.id, ['f', 'b'].map((d) => APPROACH_AT.get(`${s.id}:${d}`)).filter((a) => a != null)]))
+const ROAD_NOISE_KEY = new Map(ROADS.map((s) => [s.id, `rd-${s.id}`]))
 
 const DEMAND_RATIO: Record<RoadSeg['cls'], number> = { arterial: 0.82, collector: 0.7, local: 0.48 }
 
@@ -370,7 +380,7 @@ function stepTraffic(w: World, dt: number, h: number) {
     const userClosed = !!w.inputs.roadClosures[s.id]
     st.cap = userClosed ? 0 : s.capacity * rainF * floodCapacityFactor(st.depth) * darkSignalFactor(w, s)
     st.closure = userClosed ? 'scenario' : st.cap <= 0 ? 'flood' : null
-    const noise = 1 + ou(w, `rd-${s.id}`, dt, 420, 0.07)
+    const noise = 1 + ou(w, ROAD_NOISE_KEY.get(s.id)!, dt, 420, 0.07)
     const demand = s.capacity * DEMAND_RATIO[s.cls] * prof * noise * 0.62
     if (st.cap <= 0) {
       for (const n of [s.a, s.b]) closedFlow.set(n, (closedFlow.get(n) ?? 0) + demand / 2)
@@ -407,7 +417,7 @@ function stepTraffic(w: World, dt: number, h: number) {
 
 /** Approaches into a dark (unpowered) signal lose capacity: the junction works as an all-way stop. */
 function darkSignalFactor(w: World, s: RoadSeg): number {
-  for (const d of ['f', 'b']) { const a = APPROACH_AT.get(`${s.id}:${d}`); if (a && w.signals[a.sig.id].dark) return 0.7 }
+  for (const a of SIGNAL_ENDS.get(s.id)!) if (w.signals[a.sig.id].dark) return 0.7
   return 1
 }
 
@@ -417,9 +427,7 @@ function darkSignalFactor(w: World, s: RoadSeg): number {
  */
 function signalDelayMin(w: World, s: RoadSeg, vc: number): number {
   let sum = 0
-  for (const d of ['f', 'b']) {
-    const a = APPROACH_AT.get(`${s.id}:${d}`)
-    if (!a) continue
+  for (const a of SIGNAL_ENDS.get(s.id)!) {
     const sig = w.signals[a.sig.id]
     const g = a.sig.green[a.app.phase]
     const delay = sig.dark ? 30 + 90 * Math.min(1.2, vc) : websterDelay(a.sig.cycle, g, vc * a.sig.cycle / g * 0.5)
@@ -491,6 +499,9 @@ function stepFacilities(w: World, dt: number, h: number) {
 }
 
 // ------------------------------------------------------------------ alerts
+const ROAD_ALARM = new Map(ROADS.map((s) => [s.id, [`road-closed:${s.id}`, `road-closed-scenario:${s.id}`]]))
+const isAlarmActive = (w: World, keys: string[]) => keys.some((k) => w.alerts[k]?.clearedAt === null)
+
 /** Values for alert evaluation: [ruleId, assetId, value]. */
 function alertInputs(w: World): [string, string, number][] {
   const out: [string, string, number][] = []
@@ -507,6 +518,8 @@ function alertInputs(w: World): [string, string, number][] {
   for (const id in w.env) out.push(['pm25-high', id, w.env[id].pm25])
   for (const s of ROADS) {
     const c = w.segs[s.id].closure
+    // an open road with no closure alarm to clear needs no evaluation (there are 930 of them, every step)
+    if (c === null && !isAlarmActive(w, ROAD_ALARM.get(s.id)!)) continue
     if (s.cls !== 'local' || s.floodCell) out.push(['road-closed', s.id, c === 'flood' ? 1 : 0])
     out.push(['road-closed-scenario', s.id, c === 'scenario' ? 1 : 0])
   }
