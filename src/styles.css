@@ -39,10 +39,11 @@
   --blue-text: #bfdbfe;
   --lime-text: #d9f99d;
   /* tinted alert surfaces */
-  --warn-bg: var(--warn-bg);
-  --alarm-bg: var(--alarm-bg);
-  --worse-bg: var(--worse-bg);
-  --pb-bg: var(--pb-bg);
+  --warn-bg: #422006aa;
+  --alarm-bg: #450a0a99;
+  --worse-bg: #431407aa;
+  --pb-bg: #1a1405;
+  --tl-past: #00000066;
   color-scheme: dark;
 }
 :root[data-theme='light'] {

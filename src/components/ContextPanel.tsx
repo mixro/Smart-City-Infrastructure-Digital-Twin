@@ -6,6 +6,7 @@ import Alarms from './Alarms'
 import Sources from './Sources'
 import Reports from './Reports'
 import AssetPanel from './AssetPanel'
+import GuidePanel from './learn/GuidePanel'
 import IncidentsPage, { IncidentPanel, WorkOrderPanel } from './Incidents'
 import type { Dept } from '../engine/city'
 
@@ -23,5 +24,5 @@ export default function ContextPanel() {
   else if (page === 'sources') body = <Sources />
   else if (page === 'reports') body = <Reports />
   else body = <DeptPage dept={page as Dept} />
-  return <aside className="context" key={selection ? 'sel' : page}>{body}</aside>
+  return <aside className="context" key={selection ? 'sel' : page}><GuidePanel />{body}</aside>
 }

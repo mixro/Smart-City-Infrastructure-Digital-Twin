@@ -40,7 +40,7 @@ export default function TopBar() {
 
       {rainOn && (
         <button className="rain-pill" onClick={() => setPage('simlab')}>
-          <CloudRain size={14} /> Rainfall scenario running · {w.rain.intensity.toFixed(0)} mm/h
+          <CloudRain size={14} /> Raining · {w.rain.intensity.toFixed(0)} mm/h
         </button>
       )}
 

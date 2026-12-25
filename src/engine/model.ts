@@ -97,7 +97,9 @@ export function defaultInputs(): Inputs {
   }
 }
 
-export function createWorld(startT: number, seed = 20261210): World {
+export const DEFAULT_SEED = 20261210
+
+export function createWorld(startT: number, seed = DEFAULT_SEED): World {
   const w: World = {
     seed, seed0: seed, t: startT, startT, inputs: defaultInputs(), ou: {},
     rain: { intensity: 0, accumMm: 0, cooling: 0, wet: 0 },

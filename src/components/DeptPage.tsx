@@ -10,6 +10,9 @@ import { CONGESTION_COLOR, DEPT_COLOR } from '../lib/theme'
 import { fmtNum } from '../lib/format'
 import type { History } from '../engine/history'
 
+/** First lesson about each system. */
+const LESSON: Partial<Record<Dept, string>> = { electrical: 'substation-to-street', water: 'pumps-and-energy', drainage: 'rain-to-runoff', transport: 'congestion', buildings: 'resilience' }
+
 const NOTES: Record<Dept, string> = {
   electrical: 'Loads follow diurnal residential/commercial profiles. Current, loading and top-oil temperature are calculated from simulated load. No switching or protection functions are provided.',
   water: 'Zone-based mass balance: reservoir volume changes with pump inflow minus zone demand. Pressures use a lumped head-loss model, not a pipe network solver.',
@@ -73,6 +76,7 @@ export default function DeptPage({ dept }: { dept: Dept }) {
   const history = useSim((s) => s.history)
   const tick = useSim((s) => s.tick)
   const select = useSim((s) => s.select)
+  const setPage = useSim((s) => s.setPage)
   // refresh charts at ~1 Hz
   const chartList = useMemo(() => charts(dept, history) ?? [], [dept, history, Math.floor(tick / 5)])
   const sev = new Map<string, number>()
@@ -82,7 +86,7 @@ export default function DeptPage({ dept }: { dept: Dept }) {
     <div className="page">
       <div className="page-h" style={{ ['--c' as string]: DEPT_COLOR[dept] }}>
         <h2><i className="dept-dot" />{DEPT_LABEL[dept]}</h2>
-        <p>{assets.length} sample assets · simulated telemetry</p>
+        <p>{assets.length} sample assets · simulated telemetry{LESSON[dept] && <> · <button className="link" onClick={() => setPage('learn', LESSON[dept])}>Learn how it works</button></>}</p>
       </div>
       {chartList.map((c) => (
         <Section key={c.title} title={c.title} right={<ModeBadge mode="simulated" />}>

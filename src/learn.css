@@ -257,3 +257,61 @@
   .rs-log li > span:last-child { grid-column: 2; }
   .sc-next .btn { width: 100%; }
 }
+
+/* ---------- teaching tools ---------- */
+.fp.narrow { max-width: 860px; }
+.fp.narrow h1 { margin-top: 18px; }
+.lh-more { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 26px 0; border-top: 1px solid var(--line); }
+.lh-more button, .lx-try button { display: flex; gap: 14px; align-items: center; text-align: left; background: none; border: 1px solid var(--line-2); border-radius: 10px; padding: 13px 16px; transition: border-color 0.15s, background 0.15s; }
+.lh-more button:hover, .lx-try button:hover { border-color: var(--hover-line); background: var(--panel); }
+.lh-more button > span, .lx-try button > span { display: flex; flex-direction: column; flex: 1; }
+.lh-more span span, .lx-try span span { font-size: 13.5px; color: var(--muted); }
+.lh-more svg, .lx-try svg:first-child { color: var(--accent); flex: none; }
+.lx-try { margin-top: 40px; display: flex; flex-direction: column; gap: 10px; line-height: 1.45; font-size: 15.5px; }
+.lx-try h2 { font-size: 22px; font-weight: 660; margin: 0 0 4px; }
+.gl-top { display: flex; justify-content: space-between; align-items: end; gap: 20px; flex-wrap: wrap; padding-bottom: 20px; }
+.fullpage input[type='text'], .fullpage input[type='search'], .fullpage textarea { background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); padding: 9px 12px; font: inherit; font-size: 15px; }
+.gl { margin: 0; }
+.gl div { display: grid; grid-template-columns: 220px 1fr; gap: 20px; padding: 13px 0; border-top: 1px solid var(--line); }
+.gl dt { font-weight: 640; }
+.gl dd { margin: 0; color: var(--soft); }
+.gl .link { display: inline; }
+.tg .tg-lead { color: var(--muted); font-size: 16px; margin: 10px 0 24px; }
+.tg section { padding: 22px 0; border-top: 1px solid var(--line); }
+.tg section header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 4px; }
+.tg section header span { color: var(--muted); font-size: 14px; }
+.tg section > ul:not(.tg-notes) { list-style: none; margin: 12px 0; padding: 0; }
+.tg section > ul:not(.tg-notes) li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 4px 0; }
+.tg .link { font-size: 15px; text-align: left; }
+.tg-copy { display: inline-flex; align-items: center; gap: 6px; background: none; border: 1px solid var(--line-2); border-radius: 7px; padding: 5px 10px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.tg-copy:hover { color: var(--text); border-color: var(--hover-line); }
+.tg-notes { margin: 10px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; }
+.lr { margin-top: 40px; padding: 22px 24px 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; gap: 16px; }
+.lr > p { color: var(--muted); margin-top: -10px; }
+.lr label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 14.5px; }
+.lr input, .lr textarea { font-weight: 400 !important; background: var(--panel-2) !important; }
+.lr .btn { align-self: flex-start; }
+
+/* guided task beside the map */
+.gd { position: sticky; top: 0; z-index: 4; padding: 14px; background: var(--sel-bg); border-bottom: 1px solid var(--sel-line); font-size: 14px; line-height: 1.5; }
+.gd header { display: flex; align-items: center; gap: 10px; }
+.gd h2 { font-size: 14.5px; font-weight: 650; margin: 0; flex: 1; }
+.gd header span { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.gd p { margin: 8px 0 0; }
+.gd-dots { display: flex; gap: 4px; margin-top: 8px; }
+.gd-dots i { flex: 1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 30%, transparent); }
+.gd-dots i.done { background: #22a35a; }
+.gd-dots i.now { background: var(--accent); }
+.gd-learn { display: flex; gap: 8px; color: var(--soft); font-size: 13px; }
+.gd-learn svg { flex: none; margin-top: 2px; color: var(--green-text); }
+.gd-do { font-weight: 600; }
+.gd .btn { margin-top: 12px; color: #fff; }
+.page-h .link { font-size: inherit; }
+.topbar .rain-pill, .topbar .clock-d, .topbar .sim-banner, .topbar .view-seg button { white-space: nowrap; }
+
+@media (max-width: 820px) {
+  .lh-more { grid-template-columns: minmax(0, 1fr); }
+  .gl div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .gd { padding: 10px 12px; }
+  .gd p { margin-top: 6px; font-size: 13.5px; }
+}

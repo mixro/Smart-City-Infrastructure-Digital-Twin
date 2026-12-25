@@ -1,9 +1,11 @@
 import { ArrowLeft, MapPin, Play, X } from 'lucide-react'
+import type { SeriesKey } from '../../engine/experiment'
 import { FEEDERS } from '../../engine/city'
 import type { ExperimentConfig } from '../../engine/experiment'
 import { CLOSURES } from '../../learn/scenarios'
 import { MAX_RUNS, useLab } from '../../store/lab'
 import { useSim } from '../../store/sim'
+import LabReport from './LabReport'
 import Results from './Results'
 import RunBar from './RunBar'
 
@@ -19,6 +21,7 @@ export function describe(c: ExperimentConfig): string {
   return parts.join(' · ') || 'No changes'
 }
 
+const CHARTS: SeriesKey[] = ['fill', 'flood', 'reservoir', 'pressureB', 'power', 'trip']
 const toggle = (list: string[], id: string, on: boolean) => (on ? [...list, id] : list.filter((x) => x !== id))
 
 export default function CustomExperiment() {
@@ -93,7 +96,8 @@ export default function CustomExperiment() {
                 {runs.map((r) => <li key={r.id}>{r.label}<button onClick={() => removeRun(r.id)} aria-label={`Remove run ${r.label}`}><X size={14} /></button></li>)}
                 <li className="cx-clear"><button className="link" onClick={clearCustom}>Clear all runs</button></li>
               </ul>
-              <Results set={custom} charts={['fill', 'flood', 'reservoir', 'pressureB', 'power', 'trip']} />
+              <Results set={custom} charts={CHARTS} />
+              <LabReport set={custom} info={{ title: 'Own experiment', question: 'Settings compared with an ordinary day', charts: CHARTS }} />
             </>
           ) : (
             <div className="cx-empty">

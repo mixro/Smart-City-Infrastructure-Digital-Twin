@@ -277,4 +277,4 @@ export function useWorld(): World {
 }
 
 // expose the store for debugging and automated browser checks in development builds
-if (import.meta.env.DEV) (window as unknown as { __sim: typeof useSim }).__sim = useSim
+if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __sim: typeof useSim }).__sim = useSim

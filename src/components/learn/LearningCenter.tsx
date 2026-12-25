@@ -1,14 +1,16 @@
-import { ArrowRight, CheckCircle2, Circle } from 'lucide-react'
+import { ArrowRight, BookA, CheckCircle2, Circle, FlaskConical, Presentation } from 'lucide-react'
 import { LESSONS, LESSON_BY_ID, MODULES } from '../../learn/lessons'
 import { useLearn } from '../../store/learn'
 import { useSim } from '../../store/sim'
 import { DEPT_COLOR } from '../../lib/theme'
+import Glossary from './Glossary'
 import LessonView from './LessonView'
+import TeacherGuide from './TeacherGuide'
 
 export default function LearningCenter() {
   const sub = useSim((s) => s.sub)
   const lesson = sub ? LESSON_BY_ID.get(sub) : undefined
-  return <div className="fp-scroll" key={sub ?? 'home'}>{lesson ? <LessonView lesson={lesson} /> : <Home />}</div>
+  return <div className="fp-scroll" key={sub ?? 'home'}>{lesson ? <LessonView lesson={lesson} /> : sub === 'glossary' ? <Glossary /> : sub === 'teachers' ? <TeacherGuide /> : <Home />}</div>
 }
 
 function Home() {
@@ -58,6 +60,11 @@ function Home() {
           </ul>
         </section>
       ))}
+      <nav className="lh-more" aria-label="More for learners and teachers">
+        <button onClick={() => setPage('simulate')}><FlaskConical size={18} aria-hidden /><span><b>Simulation center</b><span>Test what you learned</span></span></button>
+        <button onClick={() => setPage('learn', 'glossary')}><BookA size={18} aria-hidden /><span><b>Glossary</b><span>Words used in the lessons</span></span></button>
+        <button onClick={() => setPage('learn', 'teachers')}><Presentation size={18} aria-hidden /><span><b>For teachers</b><span>Six sessions and links to share</span></span></button>
+      </nav>
       {started && (
         <p className="lh-reset">Progress is saved in this browser only. <button className="link" onClick={resetProgress}>Clear my progress</button></p>
       )}

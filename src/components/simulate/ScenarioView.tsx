@@ -4,6 +4,7 @@ import { LESSON_BY_ID } from '../../learn/lessons'
 import { DEPT_LABEL } from '../../engine/city'
 import { useLab } from '../../store/lab'
 import { useSim } from '../../store/sim'
+import LabReport from './LabReport'
 import Results from './Results'
 import RunBar from './RunBar'
 
@@ -66,6 +67,7 @@ export default function ScenarioView({ s }: { s: Scenario }) {
             <h2>Discuss</h2>
             <ol>{s.discuss.map((d) => <li key={d}>{d}</li>)}</ol>
           </section>
+          <LabReport set={set} info={{ title: s.title, question: `${s.question} ${s.predict.q}`, prediction: s.predict.options[picked], outcome: s.predict.options[answer!], charts: s.charts }} />
           <div className="sc-next">
             <button className="btn" onClick={tryOwn}><SlidersHorizontal size={15} /> Change the settings</button>
             <button className="btn" onClick={() => runLive(last.config, `${s.title} (${last.label})`)}><MapPin size={15} /> Watch "{last.label}" on the map</button>
