@@ -275,7 +275,8 @@ function stepElectrical(w: World, dt: number, h: number) {
     }
     fs.P = fP / 1000 // MW
     fs.I = lineCurrent3ph(fS * 1000, 11000)
-    fs.V = fs.energized ? 11 * (1 - 0.018 * (fS / 3000)) + ou(w, `fv-${f.id}`, dt, 120, 0.02) : 0
+    const vNoise = ou(w, `fv-${f.id}`, dt, 120, 0.02) // drawn even when tripped, see stepRain
+    fs.V = fs.energized ? 11 * (1 - 0.018 * (fS / 3000)) + vNoise : 0
     totP += fP
     totS += fS
   }
@@ -489,7 +490,8 @@ function stepFacilities(w: World, dt: number, h: number) {
       pushEvent(w, sev, 'buildings', st.supply === 'grid' ? `${f.id} back on grid supply` : st.supply === 'backup' ? `${f.id} running on backup generator (${f.tx} out)` : `${f.id} without power (${f.tx} out, no backup recorded)`, f.id)
     }
     const prof = FACILITY_PROFILE[f.profile](h)
-    st.kW = st.supply === 'none' ? 0 : f.peakKW * prof * (st.supply === 'backup' ? 0.7 : 1) * (1 + ou(w, `fac-${f.id}`, dt, 600, 0.04))
+    const noise = 1 + ou(w, `fac-${f.id}`, dt, 600, 0.04) // drawn even without power, see stepRain
+    st.kW = st.supply === 'none' ? 0 : f.peakKW * prof * (st.supply === 'backup' ? 0.7 : 1) * noise
     st.energyKWh += energyKWh(st.kW, dt)
     st.eui = st.kW / f.areaM2 * 1000 // W/m²
     const p = w.zones[f.zone].pressure

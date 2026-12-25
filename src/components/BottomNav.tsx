@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { Menu } from 'lucide-react'
 import { useSim } from '../store/sim'
-import { NAV_ITEMS, useNavBadges } from './SideNav'
+import { NAV_ITEMS, navPage, useNavBadges } from './SideNav'
 
 /** Every page as a tab in a row that scrolls sideways; More stays pinned on the right and toggles the side menu. */
 export default function BottomNav() {
-  const page = useSim((s) => s.page)
+  const page = useSim((s) => navPage(s.page))
   const setPage = useSim((s) => s.setPage)
   const navOpen = useSim((s) => s.navOpen)
   const setNavOpen = useSim((s) => s.setNavOpen)

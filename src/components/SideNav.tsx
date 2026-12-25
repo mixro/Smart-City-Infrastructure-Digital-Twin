@@ -7,7 +7,7 @@ import { activeAlerts } from '../engine/model'
 /** group: heading shown above the first page of each group. */
 export const NAV_ITEMS: { id: Page; label: string; icon: typeof Zap; group?: string }[] = [
   { id: 'learn', label: 'Learning', icon: GraduationCap, group: 'Learn' },
-  { id: 'simlab', label: 'Sim Lab', icon: FlaskConical },
+  { id: 'simulate', label: 'Simulation', icon: FlaskConical },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'The city' },
   { id: 'electrical', label: 'Electrical', icon: Zap },
   { id: 'water', label: 'Water', icon: Droplets },
@@ -22,6 +22,9 @@ export const NAV_ITEMS: { id: Page; label: string; icon: typeof Zap; group?: str
   { id: 'sources', label: 'Sources', icon: Database },
 ]
 
+/** The live controls beside the map belong to the simulation center in both menus. */
+export const navPage = (p: Page): Page => (p === 'simlab' ? 'simulate' : p)
+
 /** Unacknowledged alarm and open incident counts, shown as badges in both navs. */
 export function useNavBadges() {
   const w = useWorld()
@@ -31,7 +34,7 @@ export function useNavBadges() {
 }
 
 export default function SideNav() {
-  const page = useSim((s) => s.page)
+  const page = useSim((s) => navPage(s.page))
   const setPage = useSim((s) => s.setPage)
   const navOpen = useSim((s) => s.navOpen)
   const setNavOpen = useSim((s) => s.setNavOpen)

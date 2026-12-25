@@ -13,6 +13,7 @@ import { isFullPage, startLoop, useSim } from './store/sim'
 const MapView = lazy(() => import('./components/MapView'))
 const Twin3D = lazy(() => import('./components/Twin3D'))
 const LearningCenter = lazy(() => import('./components/learn/LearningCenter'))
+const SimulationCenter = lazy(() => import('./components/simulate/SimulationCenter'))
 
 export default function App() {
   const view = useSim((s) => s.view)
@@ -43,7 +44,7 @@ export default function App() {
       <SideNav />
       {full ? (
         <main className="fullpage">
-          <Suspense fallback={<div className="loading">Loading…</div>}><LearningCenter /></Suspense>
+          <Suspense fallback={<div className="loading">Loading…</div>}>{page === 'learn' ? <LearningCenter /> : <SimulationCenter />}</Suspense>
         </main>
       ) : <>
       <main className="workspace">

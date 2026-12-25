@@ -6,13 +6,14 @@ import { resetTracker, track } from '../lib/scenarioTracker'
 import { resetVehicles } from '../lib/vehicles'
 import { autoIncidents } from '../lib/autoIncidents'
 import { useOps } from './ops'
+import type { ExperimentConfig } from '../engine/experiment'
 import { SNAPSHOT_EVERY_S, clearSnapshots, recordSnapshot, snapshotAt, snapshotRange, truncateSnapshots } from '../lib/snapshots'
 
 export type View = 'map' | '3d'
-export const PAGES = ['learn', 'overview', 'electrical', 'water', 'drainage', 'transport', 'environment', 'waste', 'buildings', 'simlab', 'alarms', 'incidents', 'reports', 'sources'] as const
+export const PAGES = ['learn', 'simulate', 'overview', 'electrical', 'water', 'drainage', 'transport', 'environment', 'waste', 'buildings', 'simlab', 'alarms', 'incidents', 'reports', 'sources'] as const
 export type Page = (typeof PAGES)[number]
 /** Pages that use the whole workspace instead of sitting beside the map. */
-export const FULL_PAGES: readonly Page[] = ['learn']
+export const FULL_PAGES: readonly Page[] = ['learn', 'simulate']
 export const isFullPage = (p: Page) => FULL_PAGES.includes(p)
 export type LayerId = 'context' | 'waste' | 'incidents' | 'basemap' | 'zones' | 'catchments' | 'flood' | 'roads' | 'vehicles' | 'drainage' | 'water' | 'power' | 'assets' | 'corridor' | 'signals' | 'lights'
 
@@ -92,6 +93,8 @@ interface SimState {
   setFeederTrip: (id: string, v: boolean) => void
   setPumpFault: (id: string, v: boolean) => void
   setTrafficDemand: (v: number) => void
+  /** Applies an experiment's settings to the live city and opens the map with the live controls. */
+  runLive: (c: ExperimentConfig, title: string) => void
   acknowledge: (alertId: string) => void
   reset: () => void
   bump: () => void
@@ -202,6 +205,18 @@ export const useSim = create<SimState>((set, get) => ({
     set({ tick: get().tick + 1 })
   },
   setTrafficDemand: (v) => { get().world.inputs.trafficDemand = v; set({ tick: get().tick + 1 }) },
+  runLive: (c, title) => {
+    const w = get().world, i = w.inputs
+    i.feederTrip = Object.fromEntries(Object.keys(i.feederTrip).map((f) => [f, c.feeders.includes(f)]))
+    i.pumpFault = Object.fromEntries(Object.keys(i.pumpFault).map((p) => [p, c.pumps.includes(p)]))
+    i.trafficDemand = c.trafficDemand
+    i.roadClosures = Object.fromEntries(c.closedRoads.map((id) => [id, true]))
+    i.rain = { ...i.rain, active: false, peakIntensity: c.rain.peak, durationMin: c.rain.durationMin, profile: c.rain.profile, blockagePct: c.blockagePct }
+    pushEvent(w, 'info', 'system', `Scenario applied to the live city: ${title}`)
+    if (c.rain.on) get().startRain({ peakIntensity: c.rain.peak, durationMin: c.rain.durationMin, profile: c.rain.profile, blockagePct: c.blockagePct })
+    get().setPage('simlab')
+    set({ running: true, playbackT: null, playbackPlaying: false, speed: Math.max(60, get().speed), tick: get().tick + 1 })
+  },
   acknowledge: (id) => { const a = get().world.alerts[id]; if (a) a.acknowledged = true; set({ tick: get().tick + 1 }) },
   reset: () => { resetTracker(); useOps.getState().clearAll(); resetVehicles(); const f = freshWorld(); set({ world: f.world, history: f.history, tick: get().tick + 1, selection: null, playbackT: null, playbackPlaying: false }) },
   bump: () => set({ tick: get().tick + 1 }),

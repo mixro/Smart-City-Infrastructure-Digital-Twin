@@ -12,6 +12,14 @@ describe('comparing two runs', () => {
     expect(wet.substation.freq).toBe(dry.substation.freq)
     expect(wet.reaches['D1-M'].q).toBeGreaterThan(dry.reaches['D1-M'].q)
   })
+  it('keeps the sequence through outages, pump faults and road closures', () => {
+    const a = createWorld(START), b = createWorld(START)
+    b.inputs.feederTrip = { F1: true, F2: true, F3: true }
+    b.inputs.pumpFault = { 'PS-01': true, 'PS-02': true }
+    b.inputs.roadClosures = { R0186: true }
+    advance(a, 1800); advance(b, 1800)
+    expect(b.seed).toBe(a.seed)
+  })
 })
 
 describe('empty reservoir', () => {

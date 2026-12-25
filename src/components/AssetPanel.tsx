@@ -127,7 +127,7 @@ export default function AssetPanel({ sel }: { sel: NonNullable<Selection> }) {
           <button className={`btn ${w.inputs.roadClosures[info.id] ? '' : 'danger'}`} onClick={() => toggleRoadClosure(info.id)}>
             {w.inputs.roadClosures[info.id] ? 'Reopen this road' : 'Close this road (scenario)'}
           </button>
-          <p className="note">Closures are scenario inputs only. Traffic reroutes in the model; see the route comparison in the Sim Lab.</p>
+          <p className="note">Closures are scenario inputs only. Traffic reroutes in the model; see the route comparison in the live city controls.</p>
         </Section>
       )}
 

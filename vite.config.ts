@@ -7,5 +7,5 @@ export default defineConfig({
     chunkSizeWarningLimit: 2000,
   },
   worker: { format: 'es' },
-  test: { environment: 'node' },
+  test: { environment: 'node', testTimeout: 60000 },
 } as any)

@@ -35,7 +35,7 @@ export default function Reports() {
             <button className="btn primary" style={{ marginTop: 8 }} disabled={disabled || busy !== null} onClick={async () => { setBusy(r.kind); try { await generatePdf(r.kind) } finally { setBusy(null) } }}>
               <FileDown size={14} /> {busy === r.kind ? 'Generating…' : 'Download PDF'}
             </button>
-            {disabled && <p className="hint">Run the heavy rainfall scenario in the Sim Lab first.</p>}
+            {disabled && <p className="hint">Run the heavy rainfall scenario with the live city controls first.</p>}
           </Section>
         )
       })}
