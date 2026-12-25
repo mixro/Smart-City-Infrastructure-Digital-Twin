@@ -6,8 +6,6 @@ import { activeAlerts } from '../engine/model'
 
 /** group: heading shown above the first page of each group. */
 export const NAV_ITEMS: { id: Page; label: string; icon: typeof Zap; group?: string }[] = [
-  { id: 'learn', label: 'Learning', icon: GraduationCap, group: 'Learn' },
-  { id: 'simulate', label: 'Simulation', icon: FlaskConical },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'The city' },
   { id: 'electrical', label: 'Electrical', icon: Zap },
   { id: 'water', label: 'Water', icon: Droplets },
@@ -16,6 +14,8 @@ export const NAV_ITEMS: { id: Page; label: string; icon: typeof Zap; group?: str
   { id: 'environment', label: 'Environment', icon: Leaf },
   { id: 'waste', label: 'Waste', icon: Trash2 },
   { id: 'buildings', label: 'Buildings', icon: Building2 },
+  { id: 'learn', label: 'Learning', icon: GraduationCap, group: 'Learn' },
+  { id: 'simulate', label: 'Simulation', icon: FlaskConical },
   { id: 'alarms', label: 'Alarms', icon: BellRing, group: 'Operations' },
   { id: 'incidents', label: 'Incidents', icon: ClipboardList },
   { id: 'reports', label: 'Reports', icon: FileText },

@@ -97,7 +97,7 @@ Data © OpenStreetMap contributors (ODbL), distributed by the Overture Maps Foun
 | 4 | Incidents and work orders: auto-created from critical alarms or reported from any asset, full status workflow with audit timeline, team assignment, work orders with priority/due time/findings/completion notes, separate authorised condition review, markers on the map and beacons in 3D | Done |
 | 5 | PDF report export (jsPDF, generated in the browser): city infrastructure overview, heavy rainfall scenario and data-quality reports, each with period, scope, sources, data modes, methods, charts and SIMULATED marking on every page | Done |
 | 6 | Waste module (bins filling over the day, demand-driven collection rounds on the road graph that slow or divert with congestion, closures and flooding, transfer station tonnage) and buildings & public facilities (hospital, school, market, office, terminal with power and water dependencies, backup generators, alarms), with map, 3D and dashboard views | Done |
-| 7 | Learning center: course outline, lessons with calculators and quizzes, saved progress, links to every page, side menu grouped into Learn, The city, Operations | Done |
+| 7 | Learning center: course outline, lessons with calculators and quizzes, saved progress, links to every page, side menu grouped into The city, Learn, Operations | Done |
 | 8 | Simulation center: off-screen experiment runner, seven guided scenarios with predictions, side-by-side charts and results, experiment builder, any scenario can be applied to the live city | Done |
 | 9 | Teaching tools: guided tasks on the live city, student lab report (PDF), glossary, teacher page with session plans, links between lessons, scenarios and department pages | Done |
 
