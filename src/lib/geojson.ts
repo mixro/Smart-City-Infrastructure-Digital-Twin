@@ -1,7 +1,7 @@
 import type { FeatureCollection } from 'geojson'
-import { HV_LINE, HW_RANK, MINOR_DRAINS, PONDS, RIVERS, SIGNALS, STREETLIGHTS, SUBSTATION_POLY, nodePos, type HighwayClass } from '../engine/city'
+import { HV_LINES, HV_TOWERS, HW_RANK, MINOR_DRAINS, PONDS, RIVERS, SIGNALS, STREETLIGHTS, SUBSTATION_POLY, nodePos, type HighwayClass } from '../engine/city'
 import { CATCHMENTS, FEEDERS, FLOOD_CELLS, REACHES, ROADS, ROAD_BY_ID, WATER_MAINS, WATER_ZONES } from '../engine/city'
-import { pointAlong, toLngLat, type XY } from '../engine/geo'
+import { dist, pointAlong, toLngLat, type XY } from '../engine/geo'
 import { aspectAt } from '../engine/signals'
 import type { World } from '../engine/model'
 import { CONGESTION_COLOR, fillColor } from './theme'
@@ -18,7 +18,7 @@ export function roadsFC(w: World): FeatureCollection {
     type: 'FeatureCollection',
     features: ROADS.map((s) => {
       const st = w.segs[s.id]
-      return { type: 'Feature', id: s.id, properties: { id: s.id, name: s.name, cls: s.cls, hw: s.hw, rank: HW_RANK[s.hw], oneway: s.oneway ? 1 : 0, color: CONGESTION_COLOR[st.level], level: st.level, speed: Math.round(st.speed), width: ROAD_WIDTH[s.hw], user: st.closure === 'scenario' ? 1 : 0 }, geometry: line(s.pts) }
+      return { type: 'Feature', id: s.id, properties: { id: s.id, name: s.name, cls: s.cls, hw: s.hw, rank: HW_RANK[s.hw], oneway: s.oneway ? 1 : 0, color: CONGESTION_COLOR[st.level], level: st.level, speed: Math.round(st.speed), width: ROAD_WIDTH[s.hw], m: s.width, user: st.closure === 'scenario' ? 1 : 0 }, geometry: line(s.pts) }
     }),
   }
 }
@@ -94,7 +94,17 @@ export function wasteRoutesFC(w: World): FeatureCollection {
     if (!v.path.length) continue
     const pts: XY[] = [v.pos]
     let node = v.node
-    for (const sid of v.path) { const s = ROAD_BY_ID.get(sid)!; node = s.a === node ? s.b : s.a; pts.push(nodePos(node)) }
+    v.path.forEach((sid, k) => {
+      const s = ROAD_BY_ID.get(sid)!
+      const fwd = s.a === node
+      const way = fwd ? s.pts : [...s.pts].reverse()
+      let run = 0
+      for (let i = 1; i < way.length; i++) {
+        run += dist(way[i - 1], way[i])
+        if (k > 0 || run > v.edgeProgress) pts.push(way[i]) // skip what the vehicle has already passed
+      }
+      node = fwd ? s.b : s.a
+    })
     feats.push({ type: 'Feature', properties: { id }, geometry: line(pts) })
   }
   return { type: 'FeatureCollection', features: feats }
@@ -112,7 +122,7 @@ export function signalsFC(w: World): FeatureCollection {
 const HEADS = SIGNALS.flatMap((sig) => sig.approaches.map((app) => {
   const s = ROAD_BY_ID.get(app.edge)!
   const { p } = pointAlong(app.forward ? s.pts : [...s.pts].reverse(), app.stopS)
-  const off = s.oneway ? 0 : 3
+  const off = s.width / 2 + 1 // left kerb
   return { sig, app, ll: toLngLat([p[0] - Math.sin(app.heading) * off, p[1] + Math.cos(app.heading) * off]) }
 }))
 export function signalHeadsFC(w: World): FeatureCollection {
@@ -127,18 +137,18 @@ export const mappedWaterFC: FeatureCollection = {
   type: 'FeatureCollection',
   features: [
     ...PONDS.map((p) => ({ type: 'Feature' as const, properties: { kind: 'pond', name: p.name }, geometry: poly(p.poly) })),
-    ...RIVERS.map((r) => ({ type: 'Feature' as const, properties: { kind: 'river', name: r.name }, geometry: line(r.pts) })),
+    ...RIVERS.map((r) => ({ type: 'Feature' as const, properties: { kind: 'river', name: r.name, m: r.width }, geometry: line(r.pts) })),
     ...MINOR_DRAINS.map((d) => ({ type: 'Feature' as const, properties: { kind: 'drain', name: 'Drain (mapped)' }, geometry: line(d) })),
   ],
 }
 
-/** Mapped substation footprint and high-voltage line. */
+/** Mapped substation footprint and 132 kV lines. */
 export const gridFC: FeatureCollection = {
   type: 'FeatureCollection',
   features: [
     { type: 'Feature', properties: { kind: 'substation' }, geometry: poly(SUBSTATION_POLY) },
-    { type: 'Feature', properties: { kind: 'hv' }, geometry: line(HV_LINE) },
-    ...HV_LINE.slice(1, -1).map((p) => ({ type: 'Feature' as const, properties: { kind: 'tower' }, geometry: { type: 'Point' as const, coordinates: toLngLat(p) } })),
+    ...HV_LINES.map((l) => ({ type: 'Feature' as const, properties: { kind: 'hv' }, geometry: line(l) })),
+    ...HV_TOWERS.map((p) => ({ type: 'Feature' as const, properties: { kind: 'tower' }, geometry: { type: 'Point' as const, coordinates: toLngLat(p) } })),
   ],
 }
 

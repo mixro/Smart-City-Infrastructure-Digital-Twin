@@ -5,7 +5,7 @@
  * Vehicles keep left (Tanzania), respect one-way streets, follow the vehicle ahead, and stop at red and
  * amber signals. A dark (unpowered) signal is treated as an all-way stop.
  */
-import { APPROACH_AT, ROADS, ROAD_BY_ID, type RoadSeg } from '../engine/city'
+import { APPROACH_AT, ROADS, ROAD_BY_ID, laneOffset, type RoadSeg } from '../engine/city'
 import type { World } from '../engine/model'
 import { hashRandom } from '../engine/rng'
 import { pointAlong, type XY } from '../engine/geo'
@@ -14,7 +14,6 @@ import { aspectAt } from '../engine/signals'
 export interface Vehicle { id: number; seg: string; forward: boolean; s: number; v: number; k: number; x: number; y: number; heading: number; kind: number; wait: number; stopped: number }
 
 const VISUAL_SPEEDUP = 3.2 // visual compression so motion reads at a glance
-const LANE_OFFSET = 3.2 // metres from centreline, drive on the left (Tanzania)
 const MIN_GAP = 7.5 // bumper-to-bumper standstill gap incl. vehicle length (m)
 const ACCEL = 2.2, DECEL = 4.5 // m/s²
 const STOP_SIGN_WAIT = 1.6 // s at a dark signal
@@ -52,8 +51,8 @@ function place(v: Vehicle) {
   const s = ROAD_BY_ID.get(v.seg)!
   const pts = v.forward ? s.pts : reversed.get(s.id)!
   const { p, heading } = pointAlong(pts, Math.min(v.s, s.length))
-  // left-hand traffic: offset to the left of the direction of travel (none on one-way streets)
-  const off = s.oneway ? (s.lanes > 2 ? LANE_OFFSET * 0.6 : 0) : LANE_OFFSET * (s.lanes > 2 ? 1.6 : 1)
+  // left-hand traffic: to the left of the direction of travel; one-way carriageways also use the inner lane
+  const off = laneOffset(s, v.id % 3 === 0)
   v.x = p[0] - Math.sin(heading) * off
   v.y = p[1] + Math.cos(heading) * off
   v.heading = heading

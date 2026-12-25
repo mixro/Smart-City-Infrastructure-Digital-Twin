@@ -9,6 +9,7 @@ import { hashRandom } from './rng'
 import { type XY, dist, pointAlong, pointInPolygon, polygonArea, polylineLength } from './geo'
 import roadData from '../data/roads.json'
 import utilData from '../data/utilities.json'
+import placementData from '../data/placements.json'
 import { shortestPath } from './engineering'
 
 export type Dept = 'transport' | 'electrical' | 'water' | 'drainage' | 'environment' | 'waste' | 'buildings'
@@ -55,7 +56,8 @@ export interface RoadSeg {
   cls: RoadClass
   hw: HighwayClass
   oneway: boolean // true: travel only from a to b
-  lanes: number
+  lanes: number // per carriageway
+  width: number // carriageway width (m): mapped where tagged, otherwise assumed for the class and fitted between building fronts
   capacity: number // veh/h, both directions (one direction when oneway)
   freeSpeed: number // km/h
   length: number // m
@@ -76,6 +78,12 @@ export const HW_LABEL: Record<HighwayClass, string> = { trunk: 'Trunk road', pri
 
 /** Point half-way along a road segment. */
 export function roadMid(s: RoadSeg): XY { return pointAlong(s.pts, s.length / 2).p }
+
+/** Distance from the centreline to the lane a vehicle drives in, to the left of travel (Tanzania keeps left). */
+export function laneOffset(s: RoadSeg, inner = false): number {
+  if (s.oneway) return s.lanes < 2 ? 0 : (inner ? -1 : 1) * (s.width / 4)
+  return s.width / 4
+}
 
 /** Nearest road node to p, optionally only nodes touching a road of at least the given rank. */
 export function nearestNode(p: XY, minRank = 0): string {
@@ -108,16 +116,16 @@ export function distToPolyline(p: XY, pts: XY[]): number {
 // ---------------- Mapped context (real geometry from OpenStreetMap via Overture Maps) ----------------
 interface UtilData {
   reaches: Record<string, XY[]>
-  river: { name: string; pts: XY[] }[]
+  river: { name: string; width: number; pts: XY[] }[]
   ponds: { name: string; poly: XY[] }[]
   drains: XY[][]
   floodCells: Record<string, { poly: XY[]; center: XY; reach: string }>
   catchments: Record<string, XY[]>
   waterZones: Record<string, XY[]>
-  substation: { pos: XY; poly: XY[]; hv: XY[] }
+  substation: { pos: XY; poly: XY[]; hv: XY[][]; towers: XY[] }
   osmSignals: XY[]
   waterTowers: XY[]
-  facilities: Record<string, { name: string; pos: XY; l: number; w: number; angle: number; footprintM2: number }>
+  facilities: Record<string, { name: string | null; poly: XY[]; pos: XY; l: number; w: number; angle: number; footprintM2: number }>
 }
 export const UTIL = utilData as unknown as UtilData
 /** Rivers, ponds and minor drains as mapped (context layers, not modelled). */
@@ -125,27 +133,102 @@ export const RIVERS = UTIL.river
 export const PONDS = UTIL.ponds
 export const MINOR_DRAINS = UTIL.drains
 export const SUBSTATION_POLY = UTIL.substation.poly
-/** High-voltage line into the substation, through the mapped tower positions. */
-export const HV_LINE: XY[] = UTIL.substation.hv
+/** The two mapped 132 kV circuits, each from the zone edge to the substation, and the mapped towers. */
+export const HV_LINES: XY[][] = UTIL.substation.hv
+export const HV_TOWERS: XY[] = UTIL.substation.towers
+
+/** Modelled equipment positions: clear ground beside real streets (scripts/mapdata/place_assets.py). */
+interface Placement { pos: XY; angle: number; node?: string }
+const PLACED = placementData as unknown as { assets: Record<string, Placement>; streetlights: [number, number, number][] }
+const at = (id: string): XY => PLACED.assets[id].pos
+/** Direction (rad, from +x) of the street an asset stands beside, so equipment can be drawn square to it. */
+export const facing = (id: string): number => PLACED.assets[id]?.angle ?? 0
+
+/** Nearest point on a street to p: the segment, and the distance along it. */
+function onStreet(p: XY, minRank = 1): { seg: RoadSeg; s: number; q: XY } {
+  let best = { seg: ROADS[0], s: 0, q: ROADS[0].pts[0] }, bd = Infinity
+  for (const seg of ROADS) {
+    if (HW_RANK[seg.hw] < minRank) continue
+    let run = 0
+    for (let i = 1; i < seg.pts.length; i++) {
+      const [ax, ay] = seg.pts[i - 1], [bx, by] = seg.pts[i]
+      const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1
+      const t = Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / (L * L)))
+      const q: XY = [ax + dx * t, ay + dy * t]
+      const d = dist(p, q)
+      if (d < bd) { bd = d; best = { seg, s: run + t * L, q } }
+      run += L
+    }
+  }
+  return best
+}
+
+/** Part of a polyline between distances s0 and s1 (s0 < s1). */
+function slice(pts: XY[], s0: number, s1: number): XY[] {
+  const out: XY[] = [pointAlong(pts, s0).p]
+  let run = 0
+  for (let i = 1; i < pts.length; i++) {
+    run += dist(pts[i - 1], pts[i])
+    if (run > s0 + 0.1 && run < s1 - 0.1) out.push(pts[i])
+  }
+  out.push(pointAlong(pts, s1).p)
+  return out
+}
+
+/** Offset a polyline sideways (positive = left of travel), with mitred corners. */
+function offsetLine(pts: XY[], off: number[]): XY[] {
+  const p = pts.filter((q, i) => i === 0 || dist(q, pts[i - 1]) > 0.05)
+  const o = off.filter((_, i) => i === 0 || dist(pts[i], pts[i - 1]) > 0.05)
+  if (p.length < 2) return p
+  return p.map((q, i) => {
+    const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)]
+    const h0 = i > 0 ? Math.atan2(q[1] - a[1], q[0] - a[0]) : Math.atan2(b[1] - q[1], b[0] - q[0])
+    const h1 = i < p.length - 1 ? Math.atan2(b[1] - q[1], b[0] - q[0]) : h0
+    let turn = h1 - h0
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn))
+    const h = h0 + turn / 2, k = o[i] / Math.max(0.5, Math.cos(turn / 2))
+    return [q[0] - Math.sin(h) * k, q[1] + Math.cos(h) * k] as XY
+  })
+}
 
 /**
  * Route between two points along the real street network (utilities are usually laid in the road
- * reserve). Returns a polyline from a to b.
+ * reserve). Leaves a at right angles to its street, follows the street to b, and joins b the same way.
+ * 'cable' runs beside the kerb; 'pipe' runs under the edge of the carriageway on the other side.
  */
-export function streetRoute(a: XY, b: XY): XY[] {
-  const na = nearestNode(a, 1), nb = nearestNode(b, 1)
-  const path = shortestPath(STREET_EDGES, na, nb, (id) => ROAD_BY_ID.get(id)!.length * (HW_RANK[ROAD_BY_ID.get(id)!.hw] >= 3 ? 0.8 : 1))
-  const out: XY[] = [a]
-  let node = na
-  out.push(nodePos(na))
-  for (const id of path.edges) {
-    const s = ROAD_BY_ID.get(id)!
-    const pts = s.a === node ? s.pts : [...s.pts].reverse()
-    out.push(...pts.slice(1))
-    node = s.a === node ? s.b : s.a
+export function streetRoute(a: XY, b: XY, kind: 'cable' | 'pipe' = 'pipe'): XY[] {
+  const A = onStreet(a), B = onStreet(b)
+  const legs: { seg: RoadSeg; s0: number; s1: number; fwd: boolean }[] = []
+  if (A.seg.id === B.seg.id) legs.push({ seg: A.seg, s0: Math.min(A.s, B.s), s1: Math.max(A.s, B.s), fwd: A.s <= B.s })
+  else {
+    const cost = (id: string) => ROAD_BY_ID.get(id)!.length * (HW_RANK[ROAD_BY_ID.get(id)!.hw] >= 3 ? 0.8 : 1)
+    let best = { cost: Infinity, edges: [] as string[], from: '', to: '' }
+    for (const from of [A.seg.a, A.seg.b]) for (const to of [B.seg.a, B.seg.b]) {
+      const path = from === to ? { cost: 0, edges: [] as string[] } : shortestPath(STREET_EDGES, from, to, cost)
+      const c = path.cost + (from === A.seg.a ? A.s : A.seg.length - A.s) + (to === B.seg.a ? B.s : B.seg.length - B.s)
+      if (c < best.cost) best = { cost: c, edges: path.edges, from, to }
+    }
+    legs.push(best.from === A.seg.a ? { seg: A.seg, s0: 0, s1: A.s, fwd: false } : { seg: A.seg, s0: A.s, s1: A.seg.length, fwd: true })
+    let node = best.from
+    for (const id of best.edges) {
+      const seg = ROAD_BY_ID.get(id)!
+      legs.push({ seg, s0: 0, s1: seg.length, fwd: seg.a === node })
+      node = seg.a === node ? seg.b : seg.a
+    }
+    legs.push(best.to === B.seg.a ? { seg: B.seg, s0: 0, s1: B.s, fwd: true } : { seg: B.seg, s0: B.s, s1: B.seg.length, fwd: false })
   }
-  out.push(b)
-  return out
+  const pts: XY[] = [], off: number[] = []
+  for (const l of legs) {
+    if (l.s1 - l.s0 < 0.1) continue
+    const part = slice(l.seg.pts, l.s0, l.s1)
+    if (!l.fwd) part.reverse()
+    // one-way carriageways: keep to the outer (left-hand) kerb, never the median
+    const side = l.seg.oneway ? (l.fwd ? 1 : -1) : kind === 'cable' ? 1 : -1
+    const o = side * (kind === 'cable' ? l.seg.width / 2 + 0.2 : Math.max(0.8, l.seg.width / 2 - 1))
+    for (const q of part) { pts.push(q); off.push(o) }
+  }
+  if (pts.length < 2) return [a, b]
+  return [a, ...offsetLine(pts, off), b]
 }
 const STREET_EDGES = ROADS.map((s) => ({ id: s.id, a: s.a, b: s.b }))
 
@@ -194,40 +277,30 @@ export const REACHES: Reach[] = [
 ]
 
 // ---------------- Electrical ----------------
-// SS-01 sits on the substation mapped in OpenStreetMap, fed by the mapped high-voltage tower line.
+// SS-01 is the 132 kV substation mapped in OpenStreetMap, fed by the two mapped 132 kV circuits.
 // Its ratings, the 11 kV feeders and the transformers are sample data; feeder cables follow the streets.
 export interface Feeder { id: string; name: string; color: string; lines: XY[][]; transformers: string[] }
 export interface TransformerDef { id: string; feeder: string; pos: XY; ratedKVA: number; profile: 'residential' | 'commercial'; baseLoadPU: number; lights: number }
 
 export const SUBSTATION_POS: XY = UTIL.substation.pos
 
-/** Transformer on the street nearest p (kiosk set back 8 m from the node). */
-const onStreet = (p: XY): XY => { const n = nodePos(nearestNode(p, 1)); return [n[0] + 8, n[1] + 8] }
-/** Street node inside a flood cell, nearest its centre (kiosk set back 5 m). */
-const inCell = (id: string): XY => {
-  const c = UTIL.floodCells[id]
-  let best: XY = c.center, bd = Infinity
-  for (const q of NODE_POS.values()) if (pointInPolygon(q, c.poly)) { const d = dist(q, c.center); if (d < bd) { bd = d; best = q } }
-  return [best[0] + 5, best[1] + 5]
-}
-
 export const TRANSFORMERS: TransformerDef[] = [
-  { id: 'TX-01', feeder: 'F1', pos: onStreet([-1120, 760]), ratedKVA: 630, profile: 'residential', baseLoadPU: 0.32, lights: 40 },
-  { id: 'TX-02', feeder: 'F1', pos: onStreet([-900, 280]), ratedKVA: 500, profile: 'residential', baseLoadPU: 0.72, lights: 55 },
-  { id: 'TX-03', feeder: 'F1', pos: onStreet([-380, 420]), ratedKVA: 1000, profile: 'commercial', baseLoadPU: 0.78, lights: 60 },
-  { id: 'TX-04', feeder: 'F2', pos: inCell('FC-2'), ratedKVA: 630, profile: 'commercial', baseLoadPU: 0.5, lights: 45 },
-  { id: 'TX-05', feeder: 'F2', pos: onStreet([120, 620]), ratedKVA: 1000, profile: 'commercial', baseLoadPU: 0.82, lights: 70 },
-  { id: 'TX-06', feeder: 'F2', pos: onStreet([-700, -330]), ratedKVA: 500, profile: 'residential', baseLoadPU: 0.8, lights: 50 },
-  { id: 'TX-07', feeder: 'F3', pos: onStreet([780, 160]), ratedKVA: 630, profile: 'residential', baseLoadPU: 0.74, lights: 50 },
-  { id: 'TX-08', feeder: 'F3', pos: onStreet([920, -620]), ratedKVA: 500, profile: 'residential', baseLoadPU: 0.86, lights: 45 },
-  { id: 'TX-09', feeder: 'F3', pos: onStreet([120, -420]), ratedKVA: 630, profile: 'commercial', baseLoadPU: 0.7, lights: 40 },
+  { id: 'TX-01', feeder: 'F1', pos: at('TX-01'), ratedKVA: 630, profile: 'residential', baseLoadPU: 0.32, lights: 40 },
+  { id: 'TX-02', feeder: 'F1', pos: at('TX-02'), ratedKVA: 500, profile: 'residential', baseLoadPU: 0.72, lights: 55 },
+  { id: 'TX-03', feeder: 'F1', pos: at('TX-03'), ratedKVA: 1000, profile: 'commercial', baseLoadPU: 0.78, lights: 60 },
+  { id: 'TX-04', feeder: 'F2', pos: at('TX-04'), ratedKVA: 630, profile: 'commercial', baseLoadPU: 0.5, lights: 45 },
+  { id: 'TX-05', feeder: 'F2', pos: at('TX-05'), ratedKVA: 1000, profile: 'commercial', baseLoadPU: 0.82, lights: 70 },
+  { id: 'TX-06', feeder: 'F2', pos: at('TX-06'), ratedKVA: 500, profile: 'residential', baseLoadPU: 0.8, lights: 50 },
+  { id: 'TX-07', feeder: 'F3', pos: at('TX-07'), ratedKVA: 630, profile: 'residential', baseLoadPU: 0.74, lights: 50 },
+  { id: 'TX-08', feeder: 'F3', pos: at('TX-08'), ratedKVA: 500, profile: 'residential', baseLoadPU: 0.86, lights: 45 },
+  { id: 'TX-09', feeder: 'F3', pos: at('TX-09'), ratedKVA: 630, profile: 'commercial', baseLoadPU: 0.7, lights: 40 },
 ]
 const TXP = (id: string) => TRANSFORMERS.find((t) => t.id === id)!.pos
 
 /** Radial feeder: substation → first transformer → next …, each leg routed along streets. */
 function feederLines(ids: string[]): XY[][] {
   const stops = [SUBSTATION_POS, ...ids.map(TXP)]
-  return stops.slice(1).map((p, i) => streetRoute(stops[i], p))
+  return stops.slice(1).map((p, i) => streetRoute(stops[i], p, 'cable'))
 }
 
 export const FEEDERS: Feeder[] = [
@@ -237,22 +310,22 @@ export const FEEDERS: Feeder[] = [
 ]
 
 // ---------------- Water ----------------
-// R-01 is placed on a water tower mapped in OpenStreetMap; zones, demands and pipe routes are modelled.
+// R-01 stands on open ground in Upanga, near a cluster of mapped water towers; everything here is modelled.
 export interface WaterZone { id: string; name: string; poly: XY[]; center: XY; baseDemandLs: number; elevation: number }
 export const WATER_ZONES: WaterZone[] = [
   { id: 'WZ-A', name: 'Service zone A (Ilala west, Mchikichini)', poly: UTIL.waterZones['WZ-A'], center: [-750, -450], baseDemandLs: 42, elevation: 8 },
   { id: 'WZ-B', name: 'Service zone B (Jangwani, Upanga west)', poly: UTIL.waterZones['WZ-B'], center: [-350, 750], baseDemandLs: 36, elevation: 6 },
   { id: 'WZ-C', name: 'Service zone C (Kariakoo, city centre)', poly: UTIL.waterZones['WZ-C'], center: [600, 50], baseDemandLs: 46, elevation: 7 },
 ]
-const towerNear = (p: XY): XY => UTIL.waterTowers.reduce((b, q) => (dist(q, p) < dist(b, p) ? q : b), UTIL.waterTowers[0])
-export const RESERVOIR = { id: 'R-01', capacityM3: 4200, depthM: 6, baseElevation: 38, pos: towerNear([600, 850]) }
+export const RESERVOIR = { id: 'R-01', capacityM3: 4200, depthM: 6, baseElevation: 38, pos: at('R-01') }
 
-export const BSP_POS: XY = onStreet([-1240, 790])
-export const PS01_POS: XY = onStreet([-1100, 700])
-export const PS02_POS: XY = (() => { const t = TXP('TX-04'); return [t[0] + 14, t[1] - 6] as XY })()
+export const BSP_POS: XY = at('BSP-01')
+export const PS01_POS: XY = at('PS-01')
+export const PS02_POS: XY = at('PS-02')
 
 export interface Main { id: string; name: string; pts: XY[]; zone?: string; diameterMm: number }
-const zc = (id: string) => WATER_ZONES.find((z) => z.id === id)!.center
+/** Where a trunk main ends: the street nearest the middle of the zone. */
+const zc = (id: string) => onStreet(WATER_ZONES.find((z) => z.id === id)!.center, 2).q
 export const WATER_MAINS: Main[] = [
   { id: 'WM-01', name: 'Rising main BSP-01 → PS-01 → R-01', pts: [...streetRoute(BSP_POS, PS01_POS), ...streetRoute(PS01_POS, RESERVOIR.pos).slice(1)], diameterMm: 450 },
   { id: 'WM-02', name: 'Trunk main R-01 → zone C', pts: streetRoute(RESERVOIR.pos, zc('WZ-C')), zone: 'WZ-C', diameterMm: 400 },
@@ -262,26 +335,12 @@ export const WATER_MAINS: Main[] = [
 ]
 
 // ---------------- Streetlights ----------------
-/** Modelled streetlight columns every ~40 m along main roads, each fed from the nearest transformer. */
-export const STREETLIGHTS: { p: XY; tx: string }[] = (() => {
-  const out: { p: XY; tx: string }[] = []
-  const seen = new Set<string>()
-  for (const s of ROADS) {
-    if (HW_RANK[s.hw] < 3) continue
-    const off = s.oneway ? 6 : s.lanes * 1.75 + 3
-    for (let d = 15; d < s.length - 10; d += 40) {
-      const { p, heading } = pointAlong(s.pts, d)
-      const q: XY = [p[0] - Math.sin(heading) * off, p[1] + Math.cos(heading) * off]
-      const key = `${Math.round(q[0] / 12)}:${Math.round(q[1] / 12)}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      let best = TRANSFORMERS[0], bd = Infinity
-      for (const t of TRANSFORMERS) { const dd = dist(q, t.pos); if (dd < bd) { bd = dd; best = t } }
-      out.push({ p: [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10], tx: best.id })
-    }
-  }
-  return out
-})()
+/** Modelled streetlight columns every ~40 m on the kerb of main roads, clear of buildings and side roads; each fed from the nearest transformer. */
+export const STREETLIGHTS: { p: XY; arm: number; tx: string }[] = PLACED.streetlights.map(([x, y, arm]) => {
+  let best = TRANSFORMERS[0], bd = Infinity
+  for (const t of TRANSFORMERS) { const d = dist([x, y], t.pos); if (d < bd) { bd = d; best = t } }
+  return { p: [x, y], arm, tx: best.id }
+})
 
 // ---------------- Traffic signals ----------------
 // Signalised junctions: every signal mapped in OpenStreetMap, plus junctions where two different main
@@ -328,6 +387,8 @@ function buildSignals(): SignalDef[] {
     const major = new Map<string, number>()
     for (const s of segs) if (HW_RANK[s.hw] >= 3) major.set(named(s), Math.max(major.get(named(s)) ?? 0, HW_RANK[s.hw]))
     const ranks = [...major.values()].sort((a, b) => b - a)
+    // roundabouts give way instead of using signals
+    if (segs.some((s) => /round ?about|clock tower/i.test(s.name))) continue
     if (ranks.length >= 2 && ranks[0] >= 3 && ranks[1] >= 3) cand.push(n)
   }
   // junctions with a traffic signal mapped in OpenStreetMap are always signalised
@@ -342,11 +403,19 @@ function buildSignals(): SignalDef[] {
   for (const n of cand) {
     if (used.has(n)) continue
     const c = [n]; used.add(n)
-    for (const m of cand) if (!used.has(m) && dist(nodePos(n), nodePos(m)) < 45) { c.push(m); used.add(m) }
+    // grow the cluster link by link, so a wide junction between dual carriageways stays one junction
+    for (let i = 0; i < c.length; i++) for (const m of cand) if (!used.has(m) && dist(nodePos(c[i]), nodePos(m)) < 42) { c.push(m); used.add(m) }
     clusters.push(c)
   }
   const out: SignalDef[] = []
+  // signals mapped on different legs of one large junction (Morogoro / Bibi Titi Mohamed) share a controller
+  const isMappedC = (c: string[]) => c.some((n) => mappedNodes.has(n))
+  for (let i = 0; i < clusters.length; i++) for (let j = clusters.length - 1; j > i; j--)
+    if (isMappedC(clusters[i]) && isMappedC(clusters[j]) && clusters[i].some((n) => clusters[j].some((m) => dist(nodePos(n), nodePos(m)) < 75))) clusters[i].push(...clusters.splice(j, 1)[0])
+  const mappedAt = clusters.filter((c) => c.some((n) => mappedNodes.has(n))).flat().map(nodePos)
   for (const c of clusters) {
+    // an inferred signal this close to a mapped one is the same junction, or a street that only changes name
+    if (!c.some((n) => mappedNodes.has(n)) && mappedAt.some((q) => c.some((n) => dist(q, nodePos(n)) < 90))) continue
     const inC = new Set(c)
     const apps: (Omit<SignalApproach, 'phase'> & { rank: number; cap: number; len: number })[] = []
     for (const n of c) for (const s of inc.get(n) ?? []) {
@@ -354,7 +423,9 @@ function buildSignals(): SignalDef[] {
       const other = forward ? s.a : s.b
       if (inC.has(other)) continue // internal link of a dual-carriageway junction
       if (s.oneway && !forward) continue // one-way leaving the junction
-      apps.push({ edge: s.id, node: n, forward, stopS: Math.max(s.length * 0.35, s.length - 11), heading: headingInto(s, forward), rank: HW_RANK[s.hw], cap: s.oneway ? s.capacity : s.capacity / 2, len: s.length })
+      // stop line: 3 m short of the widest crossing carriageway
+      const crossing = Math.max(0, ...(inc.get(n) ?? []).filter((x) => x.id !== s.id && x.name !== s.name).map((x) => x.width / 2))
+      apps.push({ edge: s.id, node: n, forward, stopS: Math.max(s.length * 0.35, s.length - Math.max(6, crossing + 3)), heading: headingInto(s, forward), rank: HW_RANK[s.hw], cap: s.oneway ? s.capacity : s.capacity / 2, len: s.length })
     }
     const isMapped = c.some((n) => mappedNodes.has(n))
     if (apps.length < (isMapped ? 1 : 2)) continue
@@ -382,6 +453,7 @@ function buildSignals(): SignalDef[] {
     const g0 = Math.round(Math.max(15, Math.min(avail - 15, (avail * cap0) / (cap0 + cap1))))
     const pos: XY = [c.reduce((a, n) => a + nodePos(n)[0], 0) / c.length, c.reduce((a, n) => a + nodePos(n)[1], 0) / c.length]
     const names = [...new Map(c.flatMap((n) => (inc.get(n) ?? []).filter((s) => !s.name.startsWith('Unnamed')).sort((a, b) => HW_RANK[b.hw] - HW_RANK[a.hw]).map((s) => [named(s), s.name] as const))).values()]
+    if (!isMapped && names.length < 2) continue // one named street and a side lane: not signalised unless mapped
     let tx = TRANSFORMERS[0], bd = Infinity
     for (const t of TRANSFORMERS) { const d = dist(pos, t.pos); if (d < bd) { bd = d; tx = t } }
     out.push({ id: '', name: pedestrian ? `${names[0] ?? 'Unnamed road'} pedestrian crossing` : names.length >= 2 ? `${names[0]} / ${names[1]}` : `${names[0] ?? 'Unnamed'} junction`, pedestrian, pos, nodes: c, cycle, green: [g0, avail - g0], offset: 0, tx: tx.id, approaches, mapped: c.some((n) => mappedNodes.has(n)) })
@@ -420,47 +492,43 @@ export const TRAFFIC_COUNTERS: { id: string; seg: string }[] = [
 ]
 
 export const ENV_STATIONS: { id: string; pos: XY; nearSeg: string }[] = [
-  { id: 'ENV-01', pos: [-600, 40], nearSeg: nearestRoad([-600, 40], 3) },
-  { id: 'ENV-02', pos: [420, 360], nearSeg: nearestRoad([420, 360], 3) },
-  { id: 'ENV-03', pos: [720, -760], nearSeg: nearestRoad([720, -760], 3) },
+  { id: 'ENV-01', pos: at('ENV-01'), nearSeg: nearestRoad([-600, 40], 3) },
+  { id: 'ENV-02', pos: at('ENV-02'), nearSeg: nearestRoad([420, 360], 3) },
+  { id: 'ENV-03', pos: at('ENV-03'), nearSeg: nearestRoad([720, -760], 3) },
 ]
 export const RAIN_GAUGES: { id: string; pos: XY }[] = [
-  { id: 'RG-01', pos: [-700, 960] },
-  { id: 'RG-02', pos: [560, -940] },
+  { id: 'RG-01', pos: at('RG-01') },
+  { id: 'RG-02', pos: at('RG-02') },
 ]
 
 // ---------------- Waste ----------------
 export interface CollectionPoint { id: string; node: string; pos: XY; capacityT: number; rateFactor: number; label: string }
-const cpAt = (id: string, x: number, y: number, f: number, label: string): CollectionPoint => {
-  const node = nearestNode([x, y], 1)
-  const [nx, ny] = nodePos(node)
-  return { id, node, pos: [nx + 16, ny - 16], capacityT: 1.1, rateFactor: f, label }
-}
+/** Kerbside bin, served from the street corner next to it. */
+const cpAt = (id: string, f: number, label: string): CollectionPoint => ({ id, node: PLACED.assets[id].node!, pos: at(id), capacityT: 1.1, rateFactor: f, label })
 export const COLLECTION_POINTS: CollectionPoint[] = [
-  cpAt('CP-01', -800, 600, 0.9, 'Residential block NW'),
-  cpAt('CP-02', -400, 300, 1.1, 'Mixed-use block'),
-  cpAt('CP-03', 400, 300, 1.0, 'Commercial strip'),
-  cpAt('CP-04', 800, -300, 0.8, 'Residential block E'),
-  cpAt('CP-05', 400, -600, 0.9, 'Residential block S'),
-  cpAt('CP-06', -400, -600, 1.0, 'Residential block SW'),
-  cpAt('CP-07', -800, -300, 0.85, 'Residential block W'),
-  cpAt('CP-08', 120, 60, 2.0, 'Kariakoo market area'),
+  cpAt('CP-01', 0.9, 'Residential block NW'),
+  cpAt('CP-02', 1.1, 'Mixed-use block'),
+  cpAt('CP-03', 1.0, 'Commercial strip'),
+  cpAt('CP-04', 0.8, 'Residential block E'),
+  cpAt('CP-05', 0.9, 'Residential block S'),
+  cpAt('CP-06', 1.0, 'Residential block SW'),
+  cpAt('CP-07', 0.85, 'Residential block W'),
+  cpAt('CP-08', 2.0, 'Kariakoo market area'),
 ]
-const TS_NODE = nearestNode([1150, -650], 3)
-export const TRANSFER_STATION = { id: 'TS-01', node: TS_NODE, pos: [nodePos(TS_NODE)[0] - 30, nodePos(TS_NODE)[1] - 30] as XY }
+export const TRANSFER_STATION = { id: 'TS-01', node: PLACED.assets['TS-01'].node!, pos: at('TS-01') }
 export const WASTE_VEHICLES = [
   { id: 'WV-01', route: ['CP-01', 'CP-02', 'CP-08', 'CP-07', 'CP-06'], capacityT: 6 },
   { id: 'WV-02', route: ['CP-03', 'CP-08', 'CP-04', 'CP-05'], capacityT: 6 },
 ]
 
 // ---------------- Buildings & public facilities ----------------
-export interface FacilityDef { id: string; name: string; kind: string; pos: XY; floors: number; areaM2: number; tx: string; zone: string; peakKW: number; waterLs: number; backup: boolean; profile: 'hospital' | 'office' | 'school' | 'market' | 'terminal'; footprint?: { l: number; w: number; angle: number }; mapped: boolean }
+export interface FacilityDef { id: string; name: string; kind: string; pos: XY; floors: number; areaM2: number; tx: string; zone: string; peakKW: number; waterLs: number; backup: boolean; profile: 'hospital' | 'office' | 'school' | 'market' | 'terminal'; outline?: XY[]; mapped: boolean }
 /** Facility at a real building mapped in OpenStreetMap (name and footprint); loads and supplies are sample values. */
 function facility(id: string, kind: string, fallback: { name: string; pos: XY }, d: Omit<FacilityDef, 'id' | 'name' | 'kind' | 'pos' | 'zone' | 'mapped'>): FacilityDef {
   const m = UTIL.facilities[id]
   const pos = m ? m.pos : fallback.pos
   const zone = WATER_ZONES.find((z) => pointInPolygon(pos, z.poly))?.id ?? 'WZ-C'
-  return { id, kind, name: m ? m.name : fallback.name, pos, zone, mapped: !!m, footprint: m ? { l: m.l, w: m.w, angle: m.angle } : undefined, ...d }
+  return { id, kind, name: m?.name ?? fallback.name, pos, zone, mapped: !!m, outline: m?.poly, ...d }
 }
 export const FACILITIES: FacilityDef[] = [
   facility('BLD-HOSP', 'Hospital', { name: 'Hospital', pos: [-280, 970] }, { floors: 4, areaM2: 9800, tx: 'TX-04', peakKW: 210, waterLs: 3.2, backup: true, profile: 'hospital' }),
@@ -470,15 +538,18 @@ export const FACILITIES: FacilityDef[] = [
   facility('BLD-TERM', 'Railway station', { name: 'Railway station', pos: [1112, -687] }, { floors: 1, areaM2: 5200, tx: 'TX-08', peakKW: 70, waterLs: 0.8, backup: false, profile: 'terminal' }),
 ]
 
+/** Kerbside point half-way along a segment (left of travel). */
 function segMid(id: string): XY {
-  const m = roadMid(ROAD_BY_ID.get(id)!)
-  return [m[0] + 14, m[1] + 14]
+  const s = ROAD_BY_ID.get(id)!
+  const { p, heading } = pointAlong(s.pts, s.length / 2)
+  const off = s.width / 2 + 0.8
+  return [p[0] - Math.sin(heading) * off, p[1] + Math.cos(heading) * off]
 }
 
 export const ASSETS: AssetDef[] = [
-  { id: 'SS-01', name: 'Distribution substation SS-01', type: 'Substation 33/11 kV', dept: 'electrical', pos: SUBSTATION_POS,
-    attrs: [A('Transformation', '33/11', 'kV'), A('Firm capacity (sample)', 15, 'MVA'), A('Outgoing feeders', 3)],
-    related: ['F1', 'F2', 'F3'], description: 'Sample primary substation feeding three 11 kV feeders.' },
+  { id: 'SS-01', name: 'Distribution substation SS-01', type: 'Substation 132/33/11 kV', dept: 'electrical', pos: SUBSTATION_POS,
+    attrs: [A('Incoming lines (mapped)', '2 × 132', 'kV'), A('Transformation (sample)', '132/33/11', 'kV'), A('Firm capacity (sample)', 15, 'MVA'), A('Outgoing feeders', 3)],
+    related: ['F1', 'F2', 'F3'], description: 'Site, outline and the two incoming 132 kV lines are mapped in OpenStreetMap. Ratings and the three 11 kV feeders are sample data.' },
   ...TRANSFORMERS.map<AssetDef>((t) => ({
     id: t.id, name: `Distribution transformer ${t.id}`, type: 'Transformer 11/0.4 kV', dept: 'electrical', pos: t.pos,
     attrs: [A('Rated power (sample)', t.ratedKVA, 'kVA'), A('Voltage ratio', '11/0.415', 'kV'), A('Supplied by', t.feeder), A('Load type', t.profile), A('Streetlights served', t.lights)],
@@ -548,7 +619,7 @@ export const ASSETS: AssetDef[] = [
   ...FACILITIES.map<AssetDef>((f) => ({
     id: f.id, name: f.name, type: f.kind, dept: 'buildings', pos: f.pos,
     attrs: [A('Floors (sample)', f.floors), A('Floor area (sample)', f.areaM2, 'm²'), A('Supplied by transformer', f.tx), A('Water service zone', f.zone), A('Backup generator', f.backup ? 'Yes (documented in sample)' : 'None recorded')],
-    related: [f.tx, f.zone], floodCell: floodCellAt(f.pos), description: f.mapped ? 'Real building (name and footprint from OpenStreetMap). Electrical load, water use, supply arrangement and backup are sample values, not facility data.' : 'Sample public facility. Occupancy and ownership are not inferred.',
+    related: [f.tx, f.zone], floodCell: floodCellAt(f.pos), description: f.id === 'BLD-GOV' ? 'Sample government office, placed on a real public building outline (OpenStreetMap). Name and all loads are sample values.' : f.mapped ? 'Real building (name and footprint from OpenStreetMap). Electrical load, water use, supply arrangement and backup are sample values, not facility data.' : 'Sample public facility. Occupancy and ownership are not inferred.',
   })),
 ]
 

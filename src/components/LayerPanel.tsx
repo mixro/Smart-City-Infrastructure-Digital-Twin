@@ -19,6 +19,7 @@ const ROWS: { id: LayerId; label: string; swatch: string }[] = [
   { id: 'assets', label: 'Asset markers', swatch: '#cbd5e1' },
   { id: 'incidents', label: 'Incidents & work orders', swatch: '#f97316' },
   { id: 'waste', label: 'Waste vehicle routes', swatch: '#a3e635' },
+  { id: 'context', label: 'Buildings, rail, parks, wetland', swatch: 'linear-gradient(90deg,#64748b,#4d7c0f)' },
   { id: 'basemap', label: 'Basemap (OpenStreetMap)', swatch: '#334155' },
 ]
 
@@ -46,7 +47,7 @@ export default function LayerPanel() {
           <div className="lp-legend">
             {(['free', 'moderate', 'heavy', 'severe', 'closed'] as const).map((k) => <span key={k}><i style={{ background: CONGESTION_COLOR[k] }} />{k}</span>)}
           </div>
-          <p className="lp-note">Streets, buildings, streams, the river, the substation, HV towers and named facilities are <b>real OpenStreetMap geometry</b>. Readings, signal timings, cable and pipe routes, zones and flood cells are <b>simulated or modelled</b>.</p>
+          <p className="lp-note">Streets, buildings, railways, parks, streams, the substation, 132 kV lines and named facilities are <b>real OpenStreetMap geometry</b>; the river is traced from satellite imagery. Readings, signal timings, equipment positions, cable and pipe routes, zones and flood cells are <b>simulated or modelled</b>.</p>
         </div>
       )}
     </div>
