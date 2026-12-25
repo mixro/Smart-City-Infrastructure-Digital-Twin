@@ -172,7 +172,15 @@ export default function MapView() {
   function addLayers(map: MLMap, hasBasemap: boolean) {
     const w = viewWorld()
     // ground, streets and networks go under the basemap's own street and place names
-    const firstLabel = map.getStyle().layers?.find((l) => l.type === 'symbol')?.id
+    // (some styles mix a few labels in among their streets and buildings, so start after the last of those)
+    const base = map.getStyle().layers ?? []
+    const firstLabel = base.slice(base.reduce((last, l, i) => (l.type !== 'symbol' && !('source-layer' in l && l['source-layer'] === 'boundary') ? i : last), -1) + 1).find((l) => l.type === 'symbol')?.id
+    // street names now sit on our coloured streets: give them readable ink
+    for (const l of base) if (l.type === 'symbol' && l['source-layer'] === 'transportation_name' && l.layout?.['text-field'] && !/shield/.test(l.id)) {
+      map.setPaintProperty(l.id, 'text-color', ink.label)
+      map.setPaintProperty(l.id, 'text-halo-color', ink.halo)
+      map.setPaintProperty(l.id, 'text-halo-width', 1.5)
+    }
     const ground = (l: maplibregl.LayerSpecification) => map.addLayer(l, firstLabel)
     const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] }
     map.addSource('context', { type: 'geojson', data: empty })

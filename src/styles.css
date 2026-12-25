@@ -190,8 +190,8 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .maplibregl-ctrl-group button + button { border-top-color: var(--line-2) !important; }
 .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(0.85); }
 .maplibregl-ctrl-scale { background: var(--glass) !important; color: var(--muted) !important; border-color: var(--line-2) !important; }
-.maplibregl-ctrl-attrib { background: var(--glass) !important; color: var(--muted); }
-.maplibregl-ctrl-attrib a { color: var(--link); }
+.maplibregl-ctrl-attrib { background: var(--glass) !important; color: var(--muted) !important; }
+.maplibregl-ctrl-attrib a { color: var(--link) !important; }
 
 .twin-note { position: absolute; left: 12px; top: 12px; max-width: 330px; background: var(--glass); border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px; font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; backdrop-filter: blur(6px); }
 .compass { position: absolute; right: 12px; top: 12px; width: 46px; height: 46px; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-2); background: var(--glass); backdrop-filter: blur(6px); color: var(--text); cursor: pointer; z-index: 3; }
