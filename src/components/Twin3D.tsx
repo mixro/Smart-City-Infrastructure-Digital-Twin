@@ -5,6 +5,7 @@
  * water levels use vertical exaggeration.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { isSmallScreen } from '../lib/viewport'
 import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, Line } from '@react-three/drei'
 import * as THREE from 'three'
@@ -834,7 +835,9 @@ export default function Twin3D() {
       {noteOpen && <div className="twin-note">
         <button className="twin-note-x" onClick={() => setNoteOpen(false)} aria-label="Close 3D twin info" title="Close"><X size={14} /></button>
         <b>3D twin</b>
-        <span>Streets, building outlines, railways, parks, trees, streams, the substation and 132 kV towers from OpenStreetMap; river traced from satellite imagery. North is up. Equipment positions, cables and pipes are modelled along streets. Water levels exaggerated ×{WATER_EXAG} vertically. Drag to orbit, right-drag to pan, scroll to zoom.</span>
+        {isSmallScreen()
+          ? <span>Drag to turn, pinch to zoom, two fingers to move. Water levels exaggerated ×{WATER_EXAG}.</span>
+          : <span>Streets, building outlines, railways, parks, trees, streams, the substation and 132 kV towers from OpenStreetMap; river traced from satellite imagery. North is up. Equipment positions, cables and pipes are modelled along streets. Water levels exaggerated ×{WATER_EXAG} vertically. Drag to orbit, right-drag to pan, scroll to zoom.</span>}
       </div>}
     </div>
   )

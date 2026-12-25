@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { isSmallScreen } from '../lib/viewport'
 import { Layers, ChevronDown } from 'lucide-react'
 import { useSim, type LayerId } from '../store/sim'
 import { CONGESTION_COLOR } from '../lib/theme'
@@ -31,7 +32,7 @@ export default function LayerPanel() {
   const layers = useSim((s) => s.layers)
   const toggle = useSim((s) => s.toggleLayer)
   // Start collapsed on phones so the map stays visible
-  const [open, setOpen] = useState(() => typeof window === 'undefined' || !window.matchMedia('(max-width: 820px)').matches)
+  const [open, setOpen] = useState(() => !isSmallScreen())
   return (
     <div className={`layer-panel ${open ? 'open' : ''}`}>
       <button className="lp-h" onClick={() => setOpen(!open)} aria-expanded={open}><Layers size={14} /> Layers <ChevronDown size={14} className="chev" /></button>

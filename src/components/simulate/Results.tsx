@@ -45,13 +45,14 @@ function seriesOption(k: SeriesKey, base: RunResult, runs: LabRun[], colors: str
 
 const same = (k: MetricKey, a: number, b: number) => a === b || Math.abs(a - b) < 0.5 * 10 ** -METRICS[k].decimals
 
-function Cell({ k, v, base }: { k: MetricKey; v: number; base: number }) {
+function Cell({ k, v, base, run, color }: { k: MetricKey; v: number; base: number; run: string; color: string }) {
+  const label = <span className="rs-run"><i style={{ background: color }} />{run}</span>
   const m = METRICS[k]
   const text = isFinite(v) ? fmtNum(v, m.decimals) : 'No route'
-  if (same(k, v, base)) return <td className="num eq">{text}<small>no change</small></td>
+  if (same(k, v, base)) return <td className="num eq">{label}{text}<small>no change</small></td>
   const worse = (v > base) === (m.worse === 'up')
   const d = v - base
-  return <td className="num">{text}<small className={worse ? 'bad' : 'good'}>{isFinite(d) ? `${d > 0 ? '+' : '−'}${fmtNum(Math.abs(d), m.decimals)}, ` : ''}{worse ? 'worse' : 'better'}</small></td>
+  return <td className="num">{label}{text}<small className={worse ? 'bad' : 'good'}>{isFinite(d) ? `${d > 0 ? '+' : '−'}${fmtNum(Math.abs(d), m.decimals)}, ` : ''}{worse ? 'worse' : 'better'}</small></td>
 }
 
 export default function Results({ set, charts }: { set: RunSet; charts: SeriesKey[] }) {
@@ -99,8 +100,8 @@ export default function Results({ set, charts }: { set: RunSet; charts: SeriesKe
               {changed.map((k) => (
                 <tr key={k}>
                   <th scope="row" title={METRICS[k].help}>{METRICS[k].label}{METRICS[k].unit && <span> ({METRICS[k].unit})</span>}</th>
-                  <td className="num">{isFinite(base.metrics[k]) ? fmtNum(base.metrics[k], METRICS[k].decimals) : 'No route'}</td>
-                  {runs.map((r) => <Cell key={r.id} k={k} v={r.result.metrics[k]} base={base.metrics[k]} />)}
+                  <td className="num"><span className="rs-run"><i style={{ background: BASE_COLOR }} />Ordinary day</span>{isFinite(base.metrics[k]) ? fmtNum(base.metrics[k], METRICS[k].decimals) : 'No route'}</td>
+                  {runs.map((r, i) => <Cell key={r.id} run={r.label} color={colors[i]} k={k} v={r.result.metrics[k]} base={base.metrics[k]} />)}
                 </tr>
               ))}
             </tbody>
